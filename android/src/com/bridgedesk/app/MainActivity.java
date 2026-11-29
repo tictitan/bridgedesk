@@ -308,6 +308,21 @@ public class MainActivity extends Activity {
         head.addView(smallButton("↻", v -> refreshHome()));
         homeBody.addView(head);
         homeBody.addView(heroCard());
+        // Free, no key: one tap to get the on-device brain (Balanced suits big phones like the Fold).
+        if (LocalLlm.active(this, store) == null && LocalLlm.engineInstalled(this)) {
+            final LocalLlm.Model rec = LocalLlm.byId("qwen2.5-3b");
+            boolean dl = ModelDownloadService.downloading != null;
+            Button free = button(dl ? "⬇ " + ModelDownloadService.status : "✨ Get the free offline brain · no key · " + rec.sizeText(), true);
+            free.setOnClickListener(v -> {
+                if (ModelDownloadService.downloading != null) { showAgentPanel(); return; }
+                if (!LocalLlm.online(this)) { toast("Connect to Wi-Fi to download"); return; }
+                store.setBrain(store.hasApiKey() || store.hasGeminiKey() ? store.brain() : "offline");
+                ModelDownloadService.start(this, rec.id);
+                toast("Downloading the free brain (" + rec.sizeText() + ") — see the notification");
+                free.setText("⬇ Downloading… (see notification)");
+            });
+            homeBody.addView(free);
+        }
 
         // Primary actions
         Button ask = button("Ask Aria", true);
