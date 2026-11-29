@@ -5,3 +5,7 @@ android/Aria.apk
 android/Aria.apk.idsig
 *.log
 android/keystore.pass
+wear/build/
+wear/*.keystore
+wear/Aria-Watch.apk
+wear/Aria-Watch.apk.idsig
