@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Ui.BG2);
         setContentView(rootView);
         requestRuntimePerms();
+        applyBuiltInPairing();
         if (handlePairLink(getIntent())) return;         // scanned QR → connect straight away
         showDashboard();   // Aria works on this phone on its own; pairing a PC is optional
         publishShortcuts();
@@ -141,6 +142,31 @@ public class MainActivity extends Activity {
         applyPairUri(u, host, port);
         showDashboard();
         return true;
+    }
+
+    /**
+     * A personal build can carry its PC pairing link in assets/pair.txt (never in git; see
+     * android/README). It's applied once, on first launch, so the phone is connected out of the box.
+     */
+    private void applyBuiltInPairing() {
+        if (!store.host().isEmpty() || getSharedPreferences("bridgedesk", MODE_PRIVATE).getBoolean("builtInPairDone", false)) return;
+        try (java.io.InputStream in = getAssets().open("pair.txt")) {
+            String link = new String(readAll(in), "UTF-8").trim();
+            if (link.startsWith("bd://")) {
+                Uri u = Uri.parse(link.replaceFirst("bd://", "http://"));
+                if (u.getHost() != null) {
+                    applyPairUri(u, u.getHost(), u.getPort() > 0 ? u.getPort() : 47810);
+                }
+            }
+        } catch (Exception ignored) { /* normal builds have no pair.txt */ }
+        getSharedPreferences("bridgedesk", MODE_PRIVATE).edit().putBoolean("builtInPairDone", true).apply();
+    }
+
+    private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[4096]; int n;
+        while ((n = in.read(b)) > 0) o.write(b, 0, n);
+        return o.toByteArray();
     }
 
     /** Save a bd:// pairing link: LAN address + key + pinned fingerprint, plus the Cloudflare relay route if present. */
