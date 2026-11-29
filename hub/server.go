@@ -43,6 +43,9 @@ type Server struct {
 	dialConns map[string]*websocket.Conn // url -> active outbound connection (for force-close on remove)
 	selfURLs  map[string]bool            // urls that turned out to be ourselves
 	removed   map[string]bool            // tombstones: urls the user removed (don't re-add via gossip)
+
+	tlsCfg *tls.Config
+	relay  relayState
 }
 
 func NewServer(cfg *Config, hub *Hub, cert tls.Certificate, fp string) *Server {
@@ -468,9 +471,28 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Host, Key, Fingerprint string
 			Port                   int
+			Relay, RelayID         string // reach the other hub through the Cloudflare relay
+			RelayJoin              string
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), 400)
+			return
+		}
+		if in.Relay != "" || in.RelayID != "" {
+			fp := strings.ReplaceAll(in.Fingerprint, " ", "")
+			if in.Relay == "" || in.RelayID == "" || in.RelayJoin == "" || in.Key == "" || fp == "" {
+				writeJSON(w, 400, map[string]string{"error": "a relay link needs relay, relayId, relayJoin, key and fingerprint (paste the full pairing link)"})
+				return
+			}
+			entry := LinkTarget{URL: relayLinkURL(in.RelayID), Key: in.Key, Fingerprint: fp,
+				RelayURL: in.Relay, RelayID: in.RelayID, RelayJoin: in.RelayJoin}
+			s.bookMu.Lock()
+			delete(s.removed, entry.URL)
+			s.book[entry.URL] = entry
+			s.bookMu.Unlock()
+			s.persistBook()
+			s.startPeerLink(entry)
+			writeJSON(w, 200, map[string]any{"ok": true, "url": entry.URL, "fingerprint": prettyFP(fp)})
 			return
 		}
 		in.Host = strings.TrimSpace(in.Host)
@@ -530,9 +552,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" {
 		var in map[string]any
 		json.NewDecoder(r.Body).Decode(&in)
+		oldRelay, oldJoin := s.cfg.RelayURL, s.cfg.RelayJoin
 		applySettings(s.cfg, in)
 		s.cfg.Save()
+		if (s.cfg.RelayURL != oldRelay || s.cfg.RelayJoin != oldJoin) && s.tlsCfg != nil {
+			s.startRelay(s.tlsCfg)
+		}
 	}
+	relayOn, relayErr := s.relayStatus()
 	ips := localIPs()
 	host := "<this-PC-IP>"
 	if len(ips) > 0 {
@@ -550,6 +577,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		"addresses": ips, "primaryHost": host,
 		"elevated": isElevated(), "os": s.hub.local.Info().Kind,
 		"davUrl": fmt.Sprintf("https://%s:%d/dav/", host, s.cfg.LANPort),
+		"relayUrl": s.cfg.RelayURL, "relayId": s.cfg.RelayID, "relayJoin": s.cfg.RelayJoin,
+		"relayHost": strings.TrimPrefix(strings.TrimPrefix(normRelayURL(s.cfg.RelayURL), "wss://"), "ws://"),
+		"relayOnline": relayOn, "relayError": relayErr,
 	})
 }
 
@@ -592,6 +622,12 @@ func applySettings(c *Config, in map[string]any) {
 		c.AccessKey = randomKey(16)
 	}
 	b("requireGoogle", &c.RequireGoogle)
+	if v, ok := in["relayUrl"].(string); ok {
+		c.RelayURL = strings.TrimSpace(v)
+	}
+	if v, ok := in["rotateRelayJoin"].(bool); ok && v {
+		c.RelayJoin = randHex(16) // invalidates every pairing link that went through the relay
+	}
 	if list, ok := strList(in["googleEmails"]); ok {
 		c.GoogleEmails = list
 	}
@@ -790,6 +826,7 @@ func deviceID(h *Hub, name string) string {
 func (s *Server) Run() error {
 	go s.clip.watch()
 	tlsCfg := &tls.Config{Certificates: []tls.Certificate{s.cert}, MinVersion: tls.VersionTLS12}
+	s.tlsCfg = tlsCfg
 
 	// Loopback HTTP: dashboard + MCP, never exposed off-box.
 	// Retry briefly so a hand-off (e.g. relaunching elevated) can take the port from the exiting copy.
@@ -815,6 +852,9 @@ func (s *Server) Run() error {
 			go s.runDiscovery()
 		}
 	}
+
+	// Cloudflare relay: reachable from anywhere (no fixed IP / port forwarding) when configured.
+	s.startRelay(tlsCfg)
 
 	// Dial every known fleet member; the mesh gossips so the whole fleet reconnects.
 	for _, link := range s.bookSnapshot() {

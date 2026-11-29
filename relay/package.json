@@ -1,0 +1,15 @@
+{
+  "name": "aria-relay",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cloudflare Worker relay so Aria devices connect with no fixed IP",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test/relay.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.159.0"
+  }
+}

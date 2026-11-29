@@ -43,6 +43,17 @@ public class Store {
     public void setConnection(String host, int port, String key, String fp) {
         sp.edit().putString("host", host).putString("key", key).putInt("port", port).putString("fp", fp).apply();
     }
+    // ---- Cloudflare relay: reach the PC from anywhere (no fixed IP); filled from the pairing link ----
+    public String relayHost() { return sp.getString("relayHost", ""); }
+    public String relayId() { return sp.getString("relayId", ""); }
+    public String relayJoin() { return sp.getString("relayJoin", ""); }
+    /** A relay route needs the pinned fingerprint too: through the internet we never trust an unpinned cert. */
+    public boolean hasRelay() { return !relayHost().isEmpty() && !relayId().isEmpty() && !relayJoin().isEmpty() && !fingerprint().isEmpty(); }
+    public void setRelay(String host, String id, String join) {
+        sp.edit().putString("relayHost", host == null ? "" : host.trim()).putString("relayId", id == null ? "" : id.trim())
+                 .putString("relayJoin", join == null ? "" : join.trim()).apply();
+    }
+
     public void setAgentEnabled(boolean v) { sp.edit().putBoolean("agent", v).apply(); }
     public void setAllow(String which, boolean v) { sp.edit().putBoolean(which, v).apply(); }
 

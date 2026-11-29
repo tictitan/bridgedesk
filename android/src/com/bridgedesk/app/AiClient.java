@@ -131,11 +131,11 @@ public class AiClient {
         if (connecting) return;
         connecting = true;
         listener.onStatus("connecting");
-        final String host = store.host();
-        final int port = store.port();
         final String fp = store.fingerprint();
         new Thread(() -> {
             try {
+                final String host = RelayBridge.host(store);
+                final int port = RelayBridge.port(store);
                 String path = "/ws?key=" + enc(store.key());
                 String gid = GoogleAuth.freshIdToken(store);
                 if (!gid.isEmpty()) path += "&gid=" + enc(gid);
@@ -158,7 +158,8 @@ public class AiClient {
             } catch (Exception e) {
                 connecting = false;
                 ws = null;
-                listener.onError("Can't reach Aria on " + host + ": " + e.getMessage());
+                RelayBridge.recheck();
+                listener.onError("Can't reach Aria on " + store.host() + ": " + e.getMessage());
             }
         }, "aria-ai").start();
     }

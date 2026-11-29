@@ -138,11 +138,18 @@ public class MainActivity extends Activity {
         String host = u.getHost();
         if (host == null || host.isEmpty()) return false;
         int port = u.getPort() > 0 ? u.getPort() : 47810;
+        applyPairUri(u, host, port);
+        showDashboard();
+        return true;
+    }
+
+    /** Save a bd:// pairing link: LAN address + key + pinned fingerprint, plus the Cloudflare relay route if present. */
+    private void applyPairUri(Uri u, String host, int port) {
         String key = u.getQueryParameter("key");
         String fp = u.getQueryParameter("fp");
         store.setConnection(host, port, key == null ? "" : key, fp == null ? "" : fp);
-        showDashboard();
-        return true;
+        store.setRelay(u.getQueryParameter("relay"), u.getQueryParameter("rid"), u.getQueryParameter("rt"));
+        RelayBridge.recheck();
     }
 
     @Override protected void onResume() {
@@ -183,7 +190,8 @@ public class MainActivity extends Activity {
         setup.addView(connect);
         setup.addView(hint("Tip: paste a full link like bd://myhome.duckdns.org:47810?key=...&fp=... (IP or DNS name) into the address box."));
         setup.addView(sectionLabel("Reach it from anywhere"));
-        setup.addView(hint("On your router: forward TCP port 47810 to this PC and point a dynamic-DNS name (e.g. DuckDNS/No-IP, or your router's built-in DDNS) at your home. Then enter that DNS name above with the same access key and fingerprint — the connection is pinned to the hub's certificate, so a changing home IP still verifies. (If your ISP blocks 47810, forward 443 → 47810 and use port 443.)"));
+        setup.addView(hint("Easiest: turn on Anywhere access on the PC (dashboard → Settings, with your Cloudflare relay), then scan or paste its pairing link. Aria uses Wi-Fi when the PC is nearby and Cloudflare everywhere else, with no fixed IP and no router setup."));
+        setup.addView(hint("Or, on your router: forward TCP port 47810 to this PC and point a dynamic-DNS name (e.g. DuckDNS/No-IP, or your router's built-in DDNS) at your home. Then enter that DNS name above with the same access key and fingerprint — the connection is pinned to the hub's certificate, so a changing home IP still verifies. (If your ISP blocks 47810, forward 443 → 47810 and use port 443.)"));
         host.addTextChangedListener(new SimpleWatcher(s -> maybeParseLink(s, host, port, key, fp)));
 
         sv.addView(setup);
@@ -194,6 +202,12 @@ public class MainActivity extends Activity {
         if (s == null || !s.startsWith("bd://")) return;
         try {
             Uri u = Uri.parse(s.replaceFirst("bd://", "http://"));
+            if (u.getQueryParameter("rid") != null && u.getHost() != null) { // full link with relay route: pair right away
+                applyPairUri(u, u.getHost(), u.getPort() > 0 ? u.getPort() : 47810);
+                toast(store.hasRelay() ? "Paired — reachable from anywhere via Cloudflare" : "Paired (link had no fingerprint, so no relay)");
+                showDashboard();
+                return;
+            }
             host.setText(u.getHost());
             if (u.getPort() > 0) port.setText(String.valueOf(u.getPort()));
             if (u.getQueryParameter("key") != null) key.setText(u.getQueryParameter("key"));
@@ -1196,12 +1210,11 @@ public class MainActivity extends Activity {
             fleetLoaded = false; // reload once a PC is paired
             return;
         }
-        final String base = "https://" + store.host() + ":" + store.port() + "/?key=" + Uri.encode(store.key());
-        if (!store.googleConfigured()) { web.loadUrl(base); return; }
-        // Fetching/refreshing the Google token may touch the network — do it off the UI thread,
-        // then load with ?gid so the hub sets its cookie for the WebView's later requests.
+        // Picking the route (direct vs Cloudflare relay) and refreshing the Google token may touch the
+        // network — do it off the UI thread, then load (with ?gid so the hub sets its cookie).
         new Thread(() -> {
-            String gid = GoogleAuth.freshIdToken(store);
+            final String base = "https://" + RelayBridge.host(store) + ":" + RelayBridge.port(store) + "/?key=" + Uri.encode(store.key());
+            String gid = store.googleConfigured() ? GoogleAuth.freshIdToken(store) : "";
             final String url = gid.isEmpty() ? base : base + "&gid=" + Uri.encode(gid);
             runOnUiThread(() -> { if (web != null) web.loadUrl(url); });
         }, "dash-gid").start();
@@ -1209,7 +1222,8 @@ public class MainActivity extends Activity {
 
     private String statusText() {
         String conn = AgentService.connected ? "phone shared ✓" : (store.agentEnabled() ? "linking…" : "phone not shared");
-        return "PC " + store.host() + "   ·   " + conn;
+        String where = RelayBridge.lastWasRelay(store) ? "via Cloudflare ☁" : store.host();
+        return "PC " + where + "   ·   " + conn;
     }
 
     // ---------- offline brain (on-device model, no API key) ----------

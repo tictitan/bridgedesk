@@ -107,6 +107,24 @@ BridgeDesk forms a **mesh**: connect any two machines and the whole fleet conver
 
 Control to a machine you're not directly connected to is **relayed** through the mesh, so it works even across several hops. Any machine can be the console.
 
+### Reach your PCs from anywhere (Cloudflare relay, no fixed IP)
+
+Home and office connections usually have no fixed IP and no open ports. The optional **Aria relay** is a small Cloudflare Worker that runs on *your own* Cloudflare account, on the free plan with a `workers.dev` address. Every hub keeps one outbound connection to it, so phones and other hubs can reach that hub from any network: mobile data, hotel Wi-Fi, another office.
+
+1. Deploy it once: `cd relay && npm install && npx wrangler login && npx wrangler deploy`. This prints `https://aria-relay.<you>.workers.dev`.
+2. On each PC, open the dashboard → **Settings → Anywhere access**, paste that URL and click **Save**. You can also run `BridgeDesk relay https://aria-relay.<you>.workers.dev` and restart.
+3. Pair as usual. The QR code and pairing link now also carry the relay route (`relay=…&rid=…&rt=…`). To link PCs, paste one PC's `bd://` link into **Add another computer** on the other. The relay link joins the mesh like any LAN link.
+
+The phone tries the PC's LAN address first and switches to the relay whenever the PC doesn't answer. The status line then reads **via Cloudflare ☁**.
+
+**Security:** the relay is a dumb byte pipe. The hub's TLS session runs *through* it, so Cloudflare only sees ciphertext. The pinned certificate, access key and optional Google gate all apply end to end.
+- A relay pairing always requires the fingerprint.
+- Relayed connections never count as "local" on the hub, so they never skip a check.
+- Only the hub that first registered a hub id can serve it.
+- Clients also need the per-hub join token. **New relay token** in Settings revokes every relay pairing at once.
+
+On the free plan, idle hubs cost nothing (WebSocket hibernation). Heavy remote-desktop use counts against the daily Durable Object request allowance. See [relay/README.md](relay/README.md).
+
 ### Letting Claude work across the fleet (e.g. Unreal Engine)
 
 The whole point of the mesh is that **Claude can drive every machine from one MCP endpoint**. Point Claude at any one hub's `http://127.0.0.1:47811/mcp` (see §3) and `bridge_list_devices` shows the entire fleet; every other tool takes a `device` argument naming any machine in it. So Claude can, in one session:
@@ -256,7 +274,7 @@ BridgeDesk replaces the *need* to expose RDP/SSH, but it pairs well with them:
 - **Pinned TLS** — the hub generates a self-signed certificate; phones and linked PCs verify it by **SHA-256 fingerprint**, so a man-in-the-middle with a different cert is rejected (verified in testing). The access key is never sent to anything but the pinned host.
 - **Per-capability switches** — shell, files, screen/control and MCP can each be turned off, on both the PC and the phone.
 - **Loopback MCP** — Claude's control surface is bound to 127.0.0.1 and never exposed to the network unless you add a trusted relay.
-- **No cloud** — there is no account and no third-party server in the path. Your key and data stay on your devices.
+- **No cloud by default.** There is no account and no third-party server in the path, and your key and data stay on your devices. The optional Cloudflare relay runs on your own account and only ever carries end-to-end TLS ciphertext.
 
 Because it's self-signed and sideloaded, treat BridgeDesk as a tool for networks you trust (home/office LAN, or over your own VPN/Tailscale). It is not meant to be published to the open internet.
 

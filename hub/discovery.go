@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -85,6 +86,15 @@ func (s *Server) dialPeerOnce(link LinkTarget) (isSelf bool) {
 				return verifyPinned(raw, link.Fingerprint)
 			},
 		},
+	}
+	if link.RelayID != "" {
+		if link.Fingerprint == "" {
+			return false // never trust an unpinned hub through the relay
+		}
+		dialer.HandshakeTimeout = 30 * time.Second
+		dialer.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialRelay(ctx, link.RelayURL, link.RelayID, link.RelayJoin)
+		}
 	}
 	var hdr http.Header
 	if tok := s.hubGoogleIDToken(); tok != "" {
