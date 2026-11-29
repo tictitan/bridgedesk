@@ -149,17 +149,17 @@ public class MainActivity extends Activity {
      * android/README). It's applied once, on first launch, so the phone is connected out of the box.
      */
     private void applyBuiltInPairing() {
-        if (!store.host().isEmpty() || getSharedPreferences("bridgedesk", MODE_PRIVATE).getBoolean("builtInPairDone", false)) return;
+        // Applied once per distinct link, and it wins over settings an older install left behind
+        // (or that Android restored from a backup), so a fresh personal build always connects.
+        android.content.SharedPreferences sp = getSharedPreferences("bridgedesk", MODE_PRIVATE);
         try (java.io.InputStream in = getAssets().open("pair.txt")) {
             String link = new String(readAll(in), "UTF-8").trim();
-            if (link.startsWith("bd://")) {
-                Uri u = Uri.parse(link.replaceFirst("bd://", "http://"));
-                if (u.getHost() != null) {
-                    applyPairUri(u, u.getHost(), u.getPort() > 0 ? u.getPort() : 47810);
-                }
-            }
+            if (!link.startsWith("bd://") || link.equals(sp.getString("builtInPairLink", ""))) return;
+            Uri u = Uri.parse(link.replaceFirst("bd://", "http://"));
+            if (u.getHost() == null) return;
+            applyPairUri(u, u.getHost(), u.getPort() > 0 ? u.getPort() : 47810);
+            sp.edit().putString("builtInPairLink", link).apply();
         } catch (Exception ignored) { /* normal builds have no pair.txt */ }
-        getSharedPreferences("bridgedesk", MODE_PRIVATE).edit().putBoolean("builtInPairDone", true).apply();
     }
 
     private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
