@@ -33,11 +33,40 @@ public class GoogleAuth {
     private static final String AUTH = "https://accounts.google.com/o/oauth2/v2/auth";
     private static final String TOKEN = "https://oauth2.googleapis.com/token";
     private static final String SCOPE = "openid email";
+    // Standalone on-device email: same loopback+PKCE flow, but with Gmail read/send scopes.
+    private static final String SCOPE_GMAIL = "openid email "
+            + "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send";
 
-    /** Interactive sign-in. Opens the browser; completes on a background thread. */
+    private interface TokenUse { String use(JSONObject tok) throws Exception; } // returns the email for the callback
+
+    /** Interactive sign-in for the hub identity (openid email). */
     public static void signIn(final Context ctx, final Store st, final SignInCb cb) {
+        oauthAsync(ctx, st, SCOPE, tok -> {
+            String idTok = tok.optString("id_token", "");
+            String refresh = tok.optString("refresh_token", "");
+            if (idTok.isEmpty() || refresh.isEmpty())
+                throw new Exception(tok.optString("error_description", tok.optString("error", "no tokens returned")));
+            st.setGoogleTokens(refresh, idTok, expOf(idTok), emailOf(idTok));
+            return emailOf(idTok);
+        }, cb);
+    }
+
+    /** Interactive Gmail sign-in so Standalone (on-device) can search/read/send mail without a PC. */
+    public static void signInGmail(final Context ctx, final Store st, final SignInCb cb) {
+        oauthAsync(ctx, st, SCOPE_GMAIL, tok -> {
+            String refresh = tok.optString("refresh_token", "");
+            if (refresh.isEmpty())
+                throw new Exception(tok.optString("error_description", tok.optString("error",
+                        "no refresh token — remove Aria under your Google account's app access, then retry")));
+            st.setGmailRefresh(refresh);
+            st.setGmailAccess("", 0); // force a fresh access token on next use
+            return emailOf(tok.optString("id_token", ""));
+        }, cb);
+    }
+
+    private static void oauthAsync(final Context ctx, final Store st, final String scope, final TokenUse use, final SignInCb cb) {
         final String clientId = st.gClientId();
-        if (clientId.isEmpty()) { cb.onError("Enter your Google OAuth client ID first"); return; }
+        if (clientId.isEmpty()) { cb.onError("Enter your Google OAuth client ID first (⚙ → Google account)"); return; }
         new Thread(() -> {
             ServerSocket server = null;
             try {
@@ -52,38 +81,43 @@ public class GoogleAuth {
 
                 String url = AUTH + "?client_id=" + enc(clientId)
                         + "&redirect_uri=" + enc(redirect)
-                        + "&response_type=code&scope=" + enc(SCOPE)
+                        + "&response_type=code&scope=" + enc(scope)
                         + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256"
                         + "&access_type=offline&prompt=consent";
-                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(i);
+                ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
 
                 String code = awaitCode(server);
                 if (code == null) { cb.onError("Sign-in was not completed"); return; }
 
                 JSONObject tok = postForm(TOKEN,
-                        "code=" + enc(code)
-                        + "&client_id=" + enc(clientId)
-                        + "&client_secret=" + enc(st.gClientSecret())
-                        + "&code_verifier=" + enc(verifier)
-                        + "&redirect_uri=" + enc(redirect)
-                        + "&grant_type=authorization_code");
-                String idTok = tok.optString("id_token", "");
-                String refresh = tok.optString("refresh_token", "");
-                long exp = expOf(idTok);
-                String email = emailOf(idTok);
-                if (idTok.isEmpty() || refresh.isEmpty()) {
-                    cb.onError(tok.optString("error_description", tok.optString("error", "no tokens returned")));
-                    return;
-                }
-                st.setGoogleTokens(refresh, idTok, exp, email);
-                cb.onResult(email);
+                        "code=" + enc(code) + "&client_id=" + enc(clientId)
+                        + "&client_secret=" + enc(st.gClientSecret()) + "&code_verifier=" + enc(verifier)
+                        + "&redirect_uri=" + enc(redirect) + "&grant_type=authorization_code");
+                cb.onResult(use.use(tok));
             } catch (Exception e) {
                 cb.onError(e.getMessage() == null ? e.toString() : e.getMessage());
             } finally {
                 if (server != null) try { server.close(); } catch (Exception ignored) {}
             }
-        }, "google-signin").start();
+        }, "google-oauth").start();
+    }
+
+    /** A valid Gmail API access token (refreshed as needed), or "" if Gmail isn't connected. */
+    public static synchronized String freshGmailToken(Store st) {
+        if (!st.hasGmail()) return "";
+        long now = System.currentTimeMillis();
+        if (!st.gmailAccess().isEmpty() && st.gmailAccessExp() - now > 60000) return st.gmailAccess();
+        try {
+            JSONObject tok = postForm(TOKEN,
+                    "client_id=" + enc(st.gClientId()) + "&client_secret=" + enc(st.gClientSecret())
+                    + "&refresh_token=" + enc(st.gmailRefresh()) + "&grant_type=refresh_token");
+            String at = tok.optString("access_token", "");
+            if (at.isEmpty()) return "";
+            st.setGmailAccess(at, now + tok.optInt("expires_in", 3000) * 1000L);
+            return at;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /**

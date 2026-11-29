@@ -1100,6 +1100,20 @@ public class MainActivity extends Activity {
         c.addView(hint("Model"));
         c.addView(segmented(new String[]{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"},
                 new String[]{"Sonnet", "Opus", "Haiku"}, store.model(), m -> { store.setModel(m); showAgentPanel(); }));
+        // Gmail, so Standalone can search/read/send email on the phone without a PC
+        c.addView(hint(store.hasGmail() ? "Gmail connected — Aria can search, read and send your mail on this phone."
+                : "Connect Gmail so Aria can search/read/send your email on this phone (no PC). Uses the Google OAuth client ID above; add the Gmail API scope to it."));
+        c.addView(actionRow("Gmail (for Standalone email)", store.hasGmail() ? "Connected." : "Not connected.",
+                store.hasGmail() ? "Reconnect" : "Connect Gmail", v -> {
+            if (store.gClientId().isEmpty()) { toast("Set your Google OAuth client ID under 'Google account' first"); return; }
+            toast("Opening Google…");
+            GoogleAuth.signInGmail(this, store, new GoogleAuth.SignInCb() {
+                public void onResult(String email) { runOnUiThread(() -> { toast("Gmail connected" + (email.isEmpty() ? "" : ": " + email)); showAgentPanel(); }); }
+                public void onError(String msg) { runOnUiThread(() -> toast("Gmail sign-in failed: " + msg)); }
+            });
+        }));
+        if (store.hasGmail())
+            c.addView(actionRow("Disconnect Gmail", "Forget the Gmail tokens on this phone.", "Disconnect", v -> { store.clearGmail(); toast("Gmail disconnected"); showAgentPanel(); }));
 
         // --- Floating Aria bubble (draw over any app) ---
         c.addView(sectionLabel("Floating Aria (pop-up over any app)"));

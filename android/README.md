@@ -49,6 +49,12 @@ set (`StandaloneTools.java`): device info, files (read/list/write), shell, clipb
 SMS/calls (read + send/dial), HTTP fetch, and **web search** (Anthropic's server-side tool). It
 reuses the same activity lines and Allow/Deny approval cards as Connected mode.
 
+**On-device email (Gmail).** Connect Gmail in ⚙ → Assistant → *Gmail* (loopback+PKCE with Gmail
+scopes, using your Google OAuth client; refresh token stored on the phone). Standalone then gets
+`email_search` (Gmail search syntax — "is:unread", "from:bank"), `email_read`, and `email_send`
+(gated), calling the Gmail API directly — so "search my email" works with no PC. See
+`StandaloneTools` (gmail*) and `GoogleAuth.signInGmail` / `freshGmailToken`.
+
 **Honest scope.** "Fully autonomous on the phone" means a *capable* assistant — reasoning, web
 search/fetch, and phone-native actions — **not** literally everything the desktop can do. A phone
 can't run the AWS CLI, Terraform, the desktop browser-automation, the orchestrator, or arbitrary OS

@@ -7,6 +7,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URL;
 import javax.net.ssl.HttpsURLConnection;
 
@@ -37,6 +38,9 @@ public class StandaloneTools {
         a.put(tool("read_calendar", "Upcoming calendar events (title, time, location).", props("days", "integer", "How many days ahead (default 2).", false)));
         a.put(tool("notify_me", "Send the user a phone notification (e.g. a daily brief or reminder).", req2("title", "Short title.", "text", "Body text.")));
         a.put(tool("notification_reply", "Reply to a messaging notification inline (e.g. WhatsApp/SMS/chat), using its own Reply action. (change)", req2("key", "Notification key from list_notifications.", "text", "The reply to send.")));
+        a.put(tool("email_search", "Search the user's Gmail (needs Gmail connected). Query uses Gmail search syntax, e.g. 'is:unread', 'from:bank subject:invoice'. Returns id, from, subject, date, snippet.", props("query", "string", "Gmail search query (empty = recent inbox).", false)));
+        a.put(tool("email_read", "Read one Gmail message in full (headers + plain-text body) by its id from email_search.", req1("id", "Gmail message id.")));
+        a.put(tool("email_send", "Send an email from the user's Gmail. (change)", emailSendSchema()));
         // Server-side web search (Claude runs it; no local execution).
         JSONObject ws = new JSONObject();
         try { ws.put("type", "web_search_20260209").put("name", "web_search").put("max_uses", 5); } catch (Exception ignored) {}
@@ -47,7 +51,7 @@ public class StandaloneTools {
     static boolean isChange(String name) {
         switch (name) {
             case "write_file": case "run_sh": case "set_clipboard":
-            case "send_sms": case "dial": case "notification_reply":
+            case "send_sms": case "dial": case "notification_reply": case "email_send":
                 return true;
             default:
                 return false; // reads (and web_search / http_get) run free
@@ -86,6 +90,9 @@ public class StandaloneTools {
                     if (NotificationService.instance == null) return "notification access not granted on the phone";
                     return NotificationService.instance.replyBest(in.optString("key"), in.optString("text"))
                             ? "reply sent" : "that notification has no inline reply (try send_sms or whatsapp instead)";
+                case "email_search":  return gmailSearch(st, in.optString("query", ""), in.optInt("limit", 15));
+                case "email_read":    return gmailRead(st, in.optString("id"));
+                case "email_send":    return gmailSend(st, in.optString("to"), in.optString("cc", ""), in.optString("subject"), in.optString("body"));
                 default:              return "unknown tool: " + name;
             }
         } catch (Exception e) {
@@ -139,6 +146,115 @@ public class StandaloneTools {
         return "notification sent";
     }
 
+    // ---- Gmail (Standalone, on-device) ----
+    private static final String GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
+
+    private static String gmailSearch(Store st, String query, int limit) throws Exception {
+        String tok = GoogleAuth.freshGmailToken(st);
+        if (tok.isEmpty()) return "Gmail isn't connected — open the Aria app → ⚙ → Assistant → Connect Gmail.";
+        if (limit <= 0 || limit > 30) limit = 15;
+        String q = "?maxResults=" + limit + (query.isEmpty() ? "" : "&q=" + java.net.URLEncoder.encode(query, "UTF-8"));
+        JSONObject ids = new JSONObject(gmailApi(tok, "GET", "/messages" + q, null));
+        JSONArray msgs = ids.optJSONArray("messages");
+        JSONArray out = new JSONArray();
+        for (int i = 0; msgs != null && i < msgs.length(); i++) {
+            String id = msgs.getJSONObject(i).optString("id");
+            JSONObject m = new JSONObject(gmailApi(tok, "GET",
+                    "/messages/" + id + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date", null));
+            JSONObject e = new JSONObject();
+            e.put("id", id);
+            e.put("snippet", m.optString("snippet", ""));
+            JSONObject payload = m.optJSONObject("payload");
+            JSONArray hs = payload == null ? null : payload.optJSONArray("headers");
+            e.put("from", header(hs, "From"));
+            e.put("subject", header(hs, "Subject"));
+            e.put("date", header(hs, "Date"));
+            boolean unread = false;
+            JSONArray labels = m.optJSONArray("labelIds");
+            for (int k = 0; labels != null && k < labels.length(); k++) if ("UNREAD".equals(labels.optString(k))) unread = true;
+            e.put("unread", unread);
+            out.put(e);
+        }
+        return out.length() == 0 ? "no matching messages" : out.toString();
+    }
+
+    private static String gmailRead(Store st, String id) throws Exception {
+        String tok = GoogleAuth.freshGmailToken(st);
+        if (tok.isEmpty()) return "Gmail isn't connected.";
+        JSONObject m = new JSONObject(gmailApi(tok, "GET", "/messages/" + id + "?format=full", null));
+        JSONObject payload = m.optJSONObject("payload");
+        JSONArray hs = payload == null ? null : payload.optJSONArray("headers");
+        JSONObject o = new JSONObject();
+        o.put("from", header(hs, "From")); o.put("to", header(hs, "To"));
+        o.put("subject", header(hs, "Subject")); o.put("date", header(hs, "Date"));
+        o.put("body", gmailBody(payload));
+        return o.toString();
+    }
+
+    private static String gmailSend(Store st, String to, String cc, String subject, String body) throws Exception {
+        String tok = GoogleAuth.freshGmailToken(st);
+        if (tok.isEmpty()) return "Gmail isn't connected.";
+        StringBuilder raw = new StringBuilder();
+        raw.append("To: ").append(to).append("\r\n");
+        if (cc != null && !cc.isEmpty()) raw.append("Cc: ").append(cc).append("\r\n");
+        raw.append("Subject: ").append(subject).append("\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n").append(body);
+        String b64 = Base64.encodeToString(raw.toString().getBytes("UTF-8"), Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+        JSONObject res = new JSONObject(gmailApi(tok, "POST", "/messages/send", new JSONObject().put("raw", b64).toString()));
+        return res.has("id") ? "email sent" : "send failed: " + res;
+    }
+
+    private static String header(JSONArray headers, String name) {
+        for (int i = 0; headers != null && i < headers.length(); i++) {
+            JSONObject h = headers.optJSONObject(i);
+            if (h != null && name.equalsIgnoreCase(h.optString("name"))) return h.optString("value", "");
+        }
+        return "";
+    }
+
+    /** Walk a Gmail MIME payload for the best plain text (falls back to stripped HTML). */
+    private static String gmailBody(JSONObject part) {
+        if (part == null) return "";
+        String plain = findPart(part, "text/plain");
+        if (!plain.isEmpty()) return plain;
+        String html = findPart(part, "text/html");
+        return html.isEmpty() ? "" : html.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+    }
+    private static String findPart(JSONObject part, String mime) {
+        try {
+            if (part.optString("mimeType", "").startsWith(mime)) {
+                JSONObject bodyObj = part.optJSONObject("body");
+                String data = bodyObj == null ? "" : bodyObj.optString("data", "");
+                if (!data.isEmpty()) return new String(Base64.decode(data, Base64.URL_SAFE | Base64.NO_WRAP), "UTF-8");
+            }
+            JSONArray parts = part.optJSONArray("parts");
+            for (int i = 0; parts != null && i < parts.length(); i++) {
+                String r = findPart(parts.getJSONObject(i), mime);
+                if (!r.isEmpty()) return r;
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private static String gmailApi(String token, String method, String path, String jsonBody) throws Exception {
+        HttpsURLConnection c = (HttpsURLConnection) new URL(GMAIL + path).openConnection();
+        c.setRequestMethod(method);
+        c.setConnectTimeout(12000); c.setReadTimeout(20000);
+        c.setRequestProperty("Authorization", "Bearer " + token);
+        if (jsonBody != null) {
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            try (OutputStream os = c.getOutputStream()) { os.write(jsonBody.getBytes("UTF-8")); }
+        }
+        int code = c.getResponseCode();
+        InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (in != null) { byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) sb.append(new String(b, 0, n, "UTF-8")); }
+        c.disconnect();
+        if (code >= 400) throw new Exception("Gmail API " + code + ": " + aiFirstLine(sb.toString()));
+        return sb.toString();
+    }
+    private static String aiFirstLine(String s) { int i = s.indexOf('\n'); return i < 0 ? s : s.substring(0, i); }
+
     private static String httpGet(String url) throws Exception {
         if (!url.startsWith("http")) url = "https://" + url;
         HttpsURLConnection c = (HttpsURLConnection) new URL(url).openConnection();
@@ -170,6 +286,18 @@ public class StandaloneTools {
             p.put(k, new JSONObject().put("type", type).put("description", desc));
             s.put("properties", p);
             if (required) s.put("required", new JSONArray().put(k));
+        } catch (Exception ignored) {}
+        return s;
+    }
+    private static JSONObject emailSendSchema() {
+        JSONObject s = obj();
+        try {
+            JSONObject p = new JSONObject();
+            p.put("to", new JSONObject().put("type", "string").put("description", "Recipient(s), comma-separated."));
+            p.put("subject", new JSONObject().put("type", "string").put("description", "Subject line."));
+            p.put("body", new JSONObject().put("type", "string").put("description", "Plain-text body."));
+            p.put("cc", new JSONObject().put("type", "string").put("description", "Optional Cc, comma-separated."));
+            s.put("properties", p).put("required", new JSONArray().put("to").put("subject").put("body"));
         } catch (Exception ignored) {}
         return s;
     }
