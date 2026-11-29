@@ -55,6 +55,16 @@ jobs:
           cd android && ANDROID_SDK=$ANDROID_HOME bash build.sh
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: android/Aria.apk }
+      - name: Build Wear OS APK (Galaxy Watch)
+        env:
+          BD_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BD_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          VER=$(sed -n 's/.*appVersion *= *"\([^"]*\)".*/\1/p' hub/config.go)
+          export BD_VERSION_NAME="$VER.${{ github.run_number }}"
+          cd wear && ANDROID_SDK=$ANDROID_HOME bash build.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: wear-apk, path: wear/Aria-Watch.apk }
 
   release:
     # Publish on every push — even if the Android build failed, the PC builds still ship.
