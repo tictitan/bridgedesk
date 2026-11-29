@@ -792,7 +792,8 @@ public class MainActivity extends Activity {
             case "send_sms":      return "Sending a text";
             case "dial":          return "Placing a call";
             case "http_get":      return "Fetching a page";
-            case "web_search":    return "Searching the web";
+            case "web_search": case "search_web": return "Searching the web";
+            case "read_page":     return "Reading a web page";
             default:
                 if (name.startsWith("email_")) return "Email";
                 if (name.startsWith("bridge_")) return "Fleet";

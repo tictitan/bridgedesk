@@ -36,6 +36,8 @@ public class StandaloneTools {
         a.put(tool("dial", "Place a phone call. (change)", req1("number", "Phone number to dial.")));
         a.put(tool("call_log", "Recent calls.", props("limit", "integer", "Max entries (default 40).", false)));
         a.put(tool("http_get", "Fetch a URL (GET) and return the response body text.", req1("url", "https URL.")));
+        a.put(tool("search_web", "Search the internet (free, no key). Returns top results: title, link, snippet. Use for news, facts, prices, weather, anything current; then read_page a link for details.", req1("query", "What to search for.")));
+        a.put(tool("read_page", "Open a web page and return its readable text (no HTML).", req1("url", "Page URL from search_web or the user.")));
         a.put(tool("read_calendar", "Upcoming calendar events (title, time, location).", props("days", "integer", "How many days ahead (default 2).", false)));
         // ---- drive any app on the phone (needs Aria's accessibility service) ----
         a.put(tool("read_screen", "See what's on the phone screen right now: the foreground app and numbered elements (text, role, clickable/editable). Call it before tapping and after each action.", obj()));
@@ -100,6 +102,8 @@ public class StandaloneTools {
                 case "dial":          return String.valueOf(PhoneBridge.dial(ctx, in.optString("number")));
                 case "call_log":      return PhoneBridge.callLog(ctx, in.optInt("limit", 40)).toString();
                 case "http_get":      return httpGet(in.optString("url"));
+                case "search_web":    return WebTools.search(in.optString("query"));
+                case "read_page":     return WebTools.read(in.optString("url"));
                 case "read_calendar": return readCalendar(ctx, in.optInt("days", 2));
                 case "read_screen":   { ControlService cs = cs(); if (cs == null) return NO_A11Y; return cs.readScreen().toString(); }
                 case "open_app":      return openApp(ctx, in.optString("name"));

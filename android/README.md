@@ -134,7 +134,13 @@ Downloads run in a foreground service (pause/resume) and are checked against a p
 SHA-256 before use. **Brain** picks how Aria thinks: *Auto* (Claude when you have a key and
 internet, offline otherwise — also if Claude can't be reached), *Claude only*, or *Offline only*.
 Offline is much weaker than Claude: short answers and simple tool use (alarms, calendar, notes,
-SMS, basic app control), no web search, more battery.
+SMS, basic app control), more battery.
+
+**Web access, free:** when the phone is online, the offline model (and Gemini) can use
+`search_web` and `read_page`. These run on the phone and need no key: the search goes to DuckDuckGo
+(then Bing, then Wikipedia if one is blocked or rate-limited), and the page reader fetches a URL and
+strips it to plain text, capped at about 6,000 characters. Only the query or URL leaves the phone.
+Claude keeps its own built-in web search.
 
 How it works: `native/build-llama.sh` cross-compiles llama.cpp's `llama-server` (pinned tag) for
 arm64 with the NDK into `jniLibs/arm64-v8a/libllama_server.so`; `build.sh` packages it and the

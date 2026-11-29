@@ -85,6 +85,16 @@ public class Anthropic {
         return out;
     }
 
+    /** Claude has its own server-side web search, so it skips Aria's keyless search_web. */
+    private JSONArray claudeTools() {
+        JSONArray all = tools(), out = new JSONArray();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject t = all.optJSONObject(i);
+            if (t != null && !"search_web".equals(t.optString("name"))) out.put(t);
+        }
+        return out;
+    }
+
     /** Run one user turn to completion on a background thread. */
     public void ask(final Context ctx, final Store st, final String prompt, final Listener cb, final Gate gate) {
         new Thread(() -> {
@@ -102,7 +112,7 @@ public class Anthropic {
                             .put("max_tokens", 16000)
                             .put("system", systemPrompt(st))
                             .put("messages", messages)
-                            .put("tools", tools());
+                            .put("tools", claudeTools());
                     JSONObject resp = post(key, body);
                     if (resp.has("__error")) {
                         String err = resp.optString("__error");
@@ -264,13 +274,17 @@ public class Anthropic {
 
     // ---------------- offline: the on-device model (llama.cpp) ----------------
     private static final int LOCAL_HISTORY_CHARS = 14000; // ~4k tokens, leaves room in the 8k context
-    private static final int LOCAL_TOOL_OUT = 3000;
+    private static final int LOCAL_TOOL_OUT = 4000;
 
     private void askLocal(Context ctx, Store st, String prompt, Listener cb, Gate gate) throws Exception {
         LocalLlm.ensure(ctx, st, () -> cb.onTool("loading offline brain"));
         synchronized (this) { local.put(new JSONObject().put("role", "user").put("content", prompt)); }
         JSONArray oaTools = LocalLlm.openAiTools(tools(), only);
-        String sys = systemPrompt(st) + "\n\nYou are running OFFLINE on the phone's own model: no web search. "
+        String sys = systemPrompt(st) + "\n\nYou are running on the phone's own model. "
+                + (LocalLlm.online(ctx)
+                    ? "The phone is online: for anything current or that you're unsure of (news, weather, prices, scores, facts), "
+                      + "call search_web, then read_page on the best link, and answer with the source. "
+                    : "The phone is offline right now, so web search won't work. ")
                 + "Use a tool only when it clearly helps; otherwise just answer briefly.";
         String finalText = "";
         for (int round = 0; round < MAX_ROUNDS; round++) {

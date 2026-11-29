@@ -196,7 +196,8 @@ public final class LocalLlm {
             "read_screen", "open_app", "tap", "type_text", "scroll", "press", "share_to_app",
             "set_alarm", "set_timer", "add_calendar_event", "read_calendar",
             "remember", "recall", "notify_me", "list_notifications", "notification_reply",
-            "send_sms", "dial", "email_search", "email_read", "device_info", "get_clipboard"));
+            "send_sms", "dial", "email_search", "email_read", "device_info", "get_clipboard",
+            "search_web", "read_page"));
 
     /** Anthropic tool schemas → OpenAI function tools (custom tools only; no server tools offline). */
     static JSONArray openAiTools(JSONArray anthropicTools, java.util.Set<String> only) throws Exception {
