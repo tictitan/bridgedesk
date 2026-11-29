@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -140,6 +141,20 @@ func TestRelayEndToEnd(t *testing.T) {
 		w.Write([]byte("remote:" + r.RemoteAddr))
 	})
 	mux.HandleFunc("/big", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(big)) })
+	echoUp := websocket.Upgrader{}
+	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
+		c, err := echoUp.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		for {
+			mt, m, err := c.ReadMessage()
+			if err != nil || c.WriteMessage(mt, m) != nil {
+				return
+			}
+		}
+	})
 
 	cfg := &Config{RelayURL: rs.URL, RelayID: "abcdef0123456789abcd", RelaySecret: strings.Repeat("s", 48), RelayJoin: strings.Repeat("j", 32), LANPort: 47810, AccessKey: "KEY"}
 	s := &Server{cfg: cfg, mux: mux}
@@ -192,6 +207,38 @@ func TestRelayEndToEnd(t *testing.T) {
 	if err != nil || body != big {
 		t.Fatalf("big body mismatch: err=%v len=%d", err, len(body))
 	}
+	// A WebSocket upgraded on a relayed connection (the phone's chat and agent link) must stay open:
+	// net/http interrupts its background read with a past deadline on hijack, and that must not
+	// break the relayed stream.
+	func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		raw, err := dialRelay(ctx, rs.URL, cfg.RelayID, cfg.RelayJoin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := websocket.Dialer{
+			NetDialContext:  func(context.Context, string, string) (net.Conn, error) { return raw, nil },
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: func(c [][]byte, _ [][]*x509.Certificate) error { return verifyPinned(c, fp) }},
+		}
+		ws, _, err := d.DialContext(ctx, "wss://hub/echo", nil)
+		if err != nil {
+			t.Fatalf("websocket upgrade over the relay: %v", err)
+		}
+		defer ws.Close()
+		for i := 0; i < 3; i++ {
+			time.Sleep(50 * time.Millisecond)
+			msg := []byte(strings.Repeat("x", 10+i*70000))
+			if err := ws.WriteMessage(websocket.TextMessage, msg); err != nil {
+				t.Fatalf("write %d after upgrade: %v", i, err)
+			}
+			ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+			_, got, err := ws.ReadMessage()
+			if err != nil || string(got) != string(msg) {
+				t.Fatalf("echo %d after upgrade: err=%v len=%d", i, err, len(got))
+			}
+		}
+	}()
 	if _, err := get("/who", strings.Repeat("0", 64), cfg.RelayJoin); err == nil {
 		t.Fatal("a wrong pinned fingerprint must fail the TLS handshake")
 	}
