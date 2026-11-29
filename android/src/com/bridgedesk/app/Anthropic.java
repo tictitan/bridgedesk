@@ -54,6 +54,21 @@ public class Anthropic {
 
     public synchronized void reset() { while (messages.length() > 0) messages.remove(0); }
 
+    // Optional allow-list of tool names (e.g. background listening may only remember/notify).
+    private java.util.Set<String> only;
+    public Anthropic onlyTools(String... names) { only = new java.util.HashSet<>(java.util.Arrays.asList(names)); return this; }
+
+    private JSONArray tools() {
+        JSONArray all = StandaloneTools.schemas();
+        if (only == null) return all;
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject t = all.optJSONObject(i);
+            if (t != null && only.contains(t.optString("name"))) out.put(t);
+        }
+        return out;
+    }
+
     /** Run one user turn to completion on a background thread. */
     public void ask(final Context ctx, final Store st, final String prompt, final Listener cb, final Gate gate) {
         new Thread(() -> {
@@ -69,7 +84,7 @@ public class Anthropic {
                             .put("max_tokens", 16000)
                             .put("system", systemPrompt(st))
                             .put("messages", messages)
-                            .put("tools", StandaloneTools.schemas());
+                            .put("tools", tools());
                     JSONObject resp = post(key, body);
                     if (resp.has("__error")) { cb.onError(resp.optString("__error")); return; }
 
@@ -91,7 +106,9 @@ public class Anthropic {
                             if (input == null) input = new JSONObject();
                             cb.onTool(name);
                             String out;
-                            if (StandaloneTools.isChange(name) && !gate.allow(name, input.toString())) {
+                            if (only != null && !only.contains(name)) {
+                                out = "That tool isn't available here.";
+                            } else if (StandaloneTools.isChange(name) && !gate.allow(name, input.toString())) {
                                 out = "Denied by the user.";
                             } else {
                                 out = StandaloneTools.execute(ctx, st, name, input);

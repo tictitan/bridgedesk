@@ -36,8 +36,10 @@ public class WearActivity extends Activity {
     private static final int REQ_SPEECH = 21;
 
     private Store store;
-    private AiClient hub;            // Connected path
-    private final WearAgent agent = new WearAgent(); // Standalone path
+    private android.content.SharedPreferences wp; // watch-only prefs (phone link)
+    private AiClient hub;            // PC path
+    private PhoneLink phone;         // Phone path
+    private final WearAgent agent = new WearAgent(); // Watch (standalone) path
 
     private ScrollView scroll;
     private TextView status, reply, activity;
@@ -48,6 +50,7 @@ public class WearActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         store = new Store(this);
+        wp = getSharedPreferences("aria_watch", MODE_PRIVATE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (!configured()) showSettings(); else showMain();
     }
@@ -57,13 +60,18 @@ public class WearActivity extends Activity {
         super.onDestroy();
     }
 
-    private boolean configured() { return !store.host().isEmpty() || store.hasApiKey(); }
+    private boolean phonePaired() { return !wp.getString("phoneHost", "").isEmpty(); }
+    private boolean configured() { return phonePaired() || !store.host().isEmpty() || store.hasApiKey(); }
 
-    private boolean useHub() {
+    /** Which brain answers: "phone" (phone's Aria), "hub" (PC's Aria) or "watch" (Claude direct). */
+    private String brain() {
         String m = store.mode();
-        if ("connected".equals(m)) return true;
-        if ("standalone".equals(m)) return false;
-        return !store.host().isEmpty(); // auto
+        if ("phone".equals(m)) return "phone";
+        if ("connected".equals(m)) return "hub";
+        if ("standalone".equals(m)) return "watch";
+        if (phonePaired()) return "phone";          // auto: phone first,
+        if (!store.host().isEmpty()) return "hub";  // then the PC,
+        return "watch";                             // then the watch itself
     }
 
     // ---------------- main screen ----------------
@@ -130,7 +138,11 @@ public class WearActivity extends Activity {
     }
 
     private String modeLabel() {
-        return useHub() ? "Aria · via your PC" : "Aria · on watch";
+        switch (brain()) {
+            case "phone": return "Aria · via your phone";
+            case "hub": return "Aria · via your PC";
+            default: return "Aria · on watch";
+        }
     }
 
     private void listen() {
@@ -157,7 +169,20 @@ public class WearActivity extends Activity {
         setBusy(true);
         reply.setText("“" + prompt + "”\n…");
         approvalBox.setVisibility(View.GONE);
-        if (useHub()) {
+        String b = brain();
+        if ("phone".equals(b)) {
+            if (!phonePaired()) { done("Paste the phone link in ⚙ first."); return; }
+            if (phone == null) phone = new PhoneLink(wp.getString("phoneHost", ""), wp.getInt("phonePort", 47820), wp.getString("phoneToken", ""));
+            phone.ask(prompt, new PhoneLink.Listener() {
+                public void onDelta(String t) { runOnUiThread(() -> show(t)); }
+                public void onTool(String n) { runOnUiThread(() -> working(n)); }
+                public void onApproval(String id, String tool, String in) {
+                    runOnUiThread(() -> approval(tool, in, allow -> phone.approve(id, allow)));
+                }
+                public void onDone(String t) { runOnUiThread(() -> done(t)); }
+                public void onError(String m) { runOnUiThread(() -> done("⚠ " + m)); }
+            });
+        } else if ("hub".equals(b)) {
             if (store.host().isEmpty()) { done("Pair a PC in ⚙ first, or switch to On watch."); return; }
             if (hub == null) hub = new AiClient(store, new HubListener());
             hub.ask(prompt, false, null); // changes come back as Allow/Deny cards
@@ -174,6 +199,7 @@ public class WearActivity extends Activity {
 
     private void cancel() {
         if (hub != null) hub.cancel();
+        if (phone != null) phone.cancel();
         done("Stopped.");
     }
 
@@ -209,7 +235,9 @@ public class WearActivity extends Activity {
         }
     }
 
-    private void approval(final String id, String tool, String inputJson) {
+    interface Decision { void decide(boolean allow); }
+
+    private void approval(String tool, String inputJson, final Decision d) {
         approvalBox.removeAllViews();
         approvalBox.setVisibility(View.VISIBLE);
         TextView q = small("Allow " + friendly(tool) + "?");
@@ -221,8 +249,8 @@ public class WearActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_HORIZONTAL);
-        row.addView(pill("Allow", v -> { hub.approve(id, true); approvalBox.setVisibility(View.GONE); working("approved"); }));
-        row.addView(pill("Deny", v -> { hub.approve(id, false); approvalBox.setVisibility(View.GONE); }));
+        row.addView(pill("Allow", v -> { d.decide(true); approvalBox.setVisibility(View.GONE); working("approved"); }));
+        row.addView(pill("Deny", v -> { d.decide(false); approvalBox.setVisibility(View.GONE); }));
         approvalBox.addView(row);
         scrollTop();
     }
@@ -232,7 +260,7 @@ public class WearActivity extends Activity {
         public void onDelta(String t) { runOnUiThread(() -> show(t)); }
         public void onTool(String n) { runOnUiThread(() -> working(n)); }
         public void onToolResult(String d, String t) { }
-        public void onApproval(String id, String tool, String in) { runOnUiThread(() -> approval(id, tool, in)); }
+        public void onApproval(String id, String tool, String in) { runOnUiThread(() -> approval(tool, in, allow -> hub.approve(id, allow))); }
         public void onDone(String s, String t) { runOnUiThread(() -> done(t == null || t.isEmpty() ? null : t)); }
         public void onError(String m) { runOnUiThread(() -> done("⚠ " + m)); }
         public void onStatus(String s) { runOnUiThread(() -> { if (status != null) status.setText(modeLabel() + " · " + s); }); }
@@ -249,15 +277,23 @@ public class WearActivity extends Activity {
         col.addView(title("Aria setup"));
 
         col.addView(small("Mode"));
-        LinearLayout modes = new LinearLayout(this);
-        modes.setOrientation(LinearLayout.HORIZONTAL);
-        modes.setGravity(Gravity.CENTER_HORIZONTAL);
-        for (final String[] m : new String[][]{{"auto", "Auto"}, {"connected", "PC"}, {"standalone", "Watch"}}) {
-            Button bt = pill(m[1], v -> { store.setMode(m[0]); showSettings(); });
-            if (m[0].equals(store.mode())) bt.setBackgroundColor(0xFF2D6FD6);
-            modes.addView(bt);
+        String[][] all = {{"auto", "Auto"}, {"phone", "Phone"}, {"connected", "PC"}, {"standalone", "Watch"}};
+        for (int r = 0; r < 2; r++) { // two rows of two — fits the round screen
+            LinearLayout modes = new LinearLayout(this);
+            modes.setOrientation(LinearLayout.HORIZONTAL);
+            modes.setGravity(Gravity.CENTER_HORIZONTAL);
+            for (int k = r * 2; k < r * 2 + 2; k++) {
+                final String[] m = all[k];
+                Button bt = pill(m[1], v -> { store.setMode(m[0]); showSettings(); });
+                if (m[0].equals(store.mode())) bt.setBackgroundColor(0xFF2D6FD6);
+                modes.addView(bt);
+            }
+            col.addView(modes);
         }
-        col.addView(modes);
+
+        col.addView(small(phonePaired() ? "Phone: " + wp.getString("phoneHost", "") : "Phone: not paired"));
+        final EditText phoneLink = field("Paste aria:// phone link");
+        col.addView(phoneLink);
 
         col.addView(small(store.host().isEmpty() ? "PC hub: not paired" : "PC hub: " + store.host()));
         final EditText link = field("Paste bd:// pairing link");
@@ -280,16 +316,33 @@ public class WearActivity extends Activity {
         col.addView(models);
 
         col.addView(pill("Save", v -> {
+            String pl = phoneLink.getText().toString().trim();
+            if (!pl.isEmpty() && !pairPhone(pl)) { toast("That isn't an aria:// phone link"); return; }
             String l = link.getText().toString().trim();
             if (!l.isEmpty() && !pair(l)) { toast("That isn't a bd:// link"); return; }
             String k = key.getText().toString().trim();
             if (!k.isEmpty()) store.setApiKey(k);
             if (hub != null) { hub.close(); hub = null; }
+            phone = null; // re-create with the new link
             if (!configured()) { toast("Pair a PC or add a key"); return; }
             showMain();
         }));
         if (configured()) col.addView(pill("Back", v -> showMain()));
         setRoot(col);
+    }
+
+    /** Parse aria://ip:47820?t=token — the link the phone app shows under ⚙ → Watch link. */
+    private boolean pairPhone(String s) {
+        if (!s.startsWith("aria://")) return false;
+        try {
+            Uri u = Uri.parse(s.replaceFirst("aria://", "http://"));
+            String t = u.getQueryParameter("t");
+            if (u.getHost() == null || t == null || t.isEmpty()) return false;
+            wp.edit().putString("phoneHost", u.getHost())
+                    .putInt("phonePort", u.getPort() > 0 ? u.getPort() : 47820)
+                    .putString("phoneToken", t).apply();
+            return true;
+        } catch (Exception e) { return false; }
     }
 
     /** Parse bd://host:port?key=..&fp=.. (the same pairing link the phone uses). */

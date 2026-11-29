@@ -15,7 +15,10 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault"
+        android:usesCleartextTraffic="true"
         android:allowBackup="true">
+        <!-- cleartext is only for the token-guarded phone link on the local Wi-Fi; the PC hub and
+             Claude are always TLS (hub pinned by fingerprint). -->
 
         <!-- Runs without a paired phone app (talks to the hub or Claude over the watch's own network). -->
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
