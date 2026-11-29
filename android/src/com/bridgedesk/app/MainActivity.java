@@ -468,9 +468,11 @@ public class MainActivity extends Activity {
         LocalLlm.Model m = LocalLlm.active(this, store);
         boolean off = LocalLlm.shouldUse(this, store);
         if (off && m != null) return "◉ offline brain · " + m.label + " · on-device";
+        boolean gem = "gemini".equals(store.brain()) || (!store.hasApiKey() && store.hasGeminiKey() && !"claude".equals(store.brain()));
+        if (gem && store.hasGeminiKey()) return "◉ gemini · " + store.geminiModel().replace("gemini-", "").replace("-latest", "") + (m != null ? " · offline ready" : "");
         if (store.hasApiKey()) return "◉ claude · " + store.model().replace("claude-", "") + (m != null ? " · offline ready" : "");
         if (!store.host().isEmpty()) return "◉ via your PC";
-        return "○ no brain yet — ⚙ → add a key or download offline";
+        return "○ no brain yet — ⚙ → Claude/Gemini key or offline";
     }
 
     private TextView homeRow(String s) {
@@ -1197,12 +1199,30 @@ public class MainActivity extends Activity {
 
     // ---------- offline brain (on-device model, no API key) ----------
     private void addOfflineBrain(LinearLayout c) {
-        c.addView(sectionLabel("Offline brain (no API, no internet)"));
-        c.addView(hint("Aria can think with an open model that runs entirely on this phone. Auto uses Claude when "
-                + "you have a key and internet, and the offline brain otherwise. Offline is weaker than Claude "
-                + "(simple tasks, short answers) and uses more battery."));
-        c.addView(segmented(new String[]{"auto", "claude", "offline"}, new String[]{"Auto", "Claude only", "Offline only"},
+        c.addView(sectionLabel("Brain"));
+        c.addView(hint("Which AI Aria thinks with. Auto: Claude if you have a key and internet, else Gemini, else the "
+                + "offline brain on this phone."));
+        c.addView(segmented(new String[]{"auto", "claude", "gemini", "offline"}, new String[]{"Auto", "Claude", "Gemini", "Offline"},
                 store.brain(), b -> { store.setBrain(b); showAgentPanel(); }));
+
+        c.addView(sectionLabel("Gemini (Google)"));
+        c.addView(hint(store.hasGeminiKey() ? "Gemini key is set (encrypted in the Android Keystore)."
+                : "Paste a Gemini API key from aistudio.google.com (free tier available). Stored encrypted on this phone only."));
+        final EditText gk = field("Gemini API key", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        c.addView(gk);
+        c.addView(actionRow("Save Gemini key", "Encrypts and stores it on this phone only.", "Save", v -> {
+            String k = gk.getText().toString().trim();
+            if (k.isEmpty()) { toast("Enter a key first"); return; }
+            store.setGeminiKey(k); gk.setText(""); toast("Gemini key saved"); showAgentPanel();
+        }));
+        if (store.hasGeminiKey())
+            c.addView(actionRow("Forget Gemini key", "Remove it from this phone.", "Forget", v -> { store.setGeminiKey(""); showAgentPanel(); }));
+        c.addView(segmented(new String[]{"gemini-flash-latest", "gemini-pro-latest"}, new String[]{"Gemini Flash", "Gemini Pro"},
+                store.geminiModel(), m -> { store.setGeminiModel(m); showAgentPanel(); }));
+
+        c.addView(sectionLabel("Offline brain (no API, no internet)"));
+        c.addView(hint("An open model that runs entirely on this phone. Weaker than Claude/Gemini (simple tasks, "
+                + "short answers), no web search, more battery. Your Fold-class phone runs Balanced or Smart well."));
         if (!LocalLlm.engineInstalled(this)) {
             TextView w = hint("⚠ This build doesn't include the offline engine (it ships in the CI builds for 64-bit ARM phones).");
             w.setTextColor(Ui.AMBER); c.addView(w);

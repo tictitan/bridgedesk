@@ -143,6 +143,15 @@ manifest sets `extractNativeLibs` so Android lets the app execute it. `LocalLlm.
 OpenAI-style chat + tool calls, and stops it after 5 idle minutes. CI builds the engine (cached);
 a local build without the NDK simply ships without offline mode.
 
+### Gemini brain
+
+Paste a Gemini API key (aistudio.google.com, free tier available) in ⚙ → Assistant → **Gemini**
+and pick **Gemini** as the brain (or leave **Auto**: Claude → Gemini → offline). Aria then runs on
+Gemini (`gemini-flash-latest` / `gemini-pro-latest`) with the same tools, app control and Allow/Deny
+gates; the key is Keystore-encrypted like the Claude key. `share_to_app` can also hand text to the
+Gemini app. (Samsung Galaxy AI has no API for other apps; Aria can still operate its features —
+Interpreter, Notes summaries — through app control.)
+
 ### Look
 
 Deep-space gradient, frosted-glass cards with hairline neon edges, a cyan → violet accent, the

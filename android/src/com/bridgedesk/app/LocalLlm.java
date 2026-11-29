@@ -70,10 +70,10 @@ public final class LocalLlm {
     /** Should this turn run offline? (brain = offline, or auto with no key / no internet.) */
     public static boolean shouldUse(Context c, Store st) {
         String b = st.brain();
-        if ("claude".equals(b)) return false;
+        if ("claude".equals(b) || "gemini".equals(b)) return false;
         if ("offline".equals(b)) return true;
         if (!ready(c, st)) return false;
-        return !st.hasApiKey() || !online(c);
+        return !(st.hasApiKey() || st.hasGeminiKey()) || !online(c);
     }
 
     public static boolean online(Context c) {

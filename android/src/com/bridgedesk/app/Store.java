@@ -14,15 +14,18 @@ public class Store {
     public Store(Context c) { app = c.getApplicationContext(); sp = c.getSharedPreferences("bridgedesk", Context.MODE_PRIVATE); }
 
     // ---- brain: Claude (API key) and/or the offline on-device model ----
-    /** "auto" (Claude when online + key, else offline), "claude", or "offline". */
+    /** "auto" (Claude, then Gemini, when online + key; else offline), "claude", "gemini", or "offline". */
     public String brain() { return sp.getString("brain", "auto"); }
     public void setBrain(String b) { sp.edit().putString("brain", b).apply(); }
     public String offlineModel() { return sp.getString("offlineModel", ""); }
     public void setOfflineModel(String id) { sp.edit().putString("offlineModel", id).apply(); }
     /** Can Aria think on this phone at all — an API key, or a downloaded offline model? */
     public boolean canThink() {
-        if ("offline".equals(brain())) return LocalLlm.ready(app, this);
-        return hasApiKey() || LocalLlm.ready(app, this);
+        String b = brain();
+        if ("offline".equals(b)) return LocalLlm.ready(app, this);
+        if ("claude".equals(b)) return hasApiKey();
+        if ("gemini".equals(b)) return hasGeminiKey();
+        return hasApiKey() || hasGeminiKey() || LocalLlm.ready(app, this);
     }
 
     public String host() { return sp.getString("host", ""); }
@@ -142,6 +145,18 @@ public class Store {
     }
     public String apiKey() { return SecureKey.decrypt(sp.getString("anthEnc", "")); }
     public boolean hasApiKey() { return !sp.getString("anthEnc", "").isEmpty(); }
+    // ---- Gemini (Google AI Studio key, also Keystore-encrypted) ----
+    public void setGeminiKey(String plain) {
+        try {
+            if (plain == null || plain.isEmpty()) { sp.edit().remove("gemEnc").apply(); return; }
+            sp.edit().putString("gemEnc", SecureKey.encrypt(plain.trim())).apply();
+        } catch (Exception ignored) {}
+    }
+    public String geminiKey() { return SecureKey.decrypt(sp.getString("gemEnc", "")); }
+    public boolean hasGeminiKey() { return !sp.getString("gemEnc", "").isEmpty(); }
+    public String geminiModel() { return sp.getString("gemModel", "gemini-flash-latest"); }
+    public void setGeminiModel(String m) { sp.edit().putString("gemModel", m).apply(); }
+
     public String model() { return sp.getString("anthModel", "claude-sonnet-5-5"); }
     public void setModel(String m) { sp.edit().putString("anthModel", m).apply(); }
     /** "auto" | "standalone" | "connected" */
