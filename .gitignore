@@ -9,3 +9,5 @@ wear/build/
 wear/*.keystore
 wear/Aria-Watch.apk
 wear/Aria-Watch.apk.idsig
+android/jniLibs/
+android/native/llama.cpp/

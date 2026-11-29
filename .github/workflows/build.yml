@@ -45,6 +45,16 @@ jobs:
         run: |
           if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > android/release.keystore; echo "using release key";
           else echo "::warning::ANDROID_KEYSTORE_B64 secret not set — APK signed with a throwaway key"; fi
+      - name: Cache offline engine (llama.cpp)
+        uses: actions/cache@v4
+        with:
+          path: android/jniLibs
+          key: llama-server-${{ hashFiles('android/native/build-llama.sh') }}
+      - name: Build offline engine (llama.cpp → libllama_server.so)
+        run: |
+          if [ ! -f android/jniLibs/arm64-v8a/libllama_server.so ]; then
+            bash android/native/build-llama.sh || echo "::warning::offline engine failed to build — APK ships without offline mode"
+          fi
       - name: Build APK
         env:
           BD_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

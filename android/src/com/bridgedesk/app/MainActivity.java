@@ -72,7 +72,9 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         store = new Store(this);
         rootView = new FrameLayout(this);
-        rootView.setBackgroundColor(0xFF0D1117);
+        rootView.setBackground(Ui.space());
+        getWindow().setStatusBarColor(Ui.BG0);
+        getWindow().setNavigationBarColor(Ui.BG2);
         setContentView(rootView);
         requestRuntimePerms();
         if (handlePairLink(getIntent())) return;         // scanned QR → connect straight away
@@ -204,33 +206,49 @@ public class MainActivity extends Activity {
         rootView.removeAllViews();
         LinearLayout colv = col();
 
-        // toolbar: [ Aria | Fleet ]  status …  Phone access  ⚙
+        // header: ARIA wordmark · live status · ⚙   then the tab pills
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(0xFF161B22);
-        bar.setPadding(dp(8), dp(8), dp(8), dp(8));
+        bar.setPadding(dp(18), dp(14), dp(12), dp(6));
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        tabHome = smallButton("Home", v -> selectTab(0));
-        tabAria = smallButton("Aria", v -> selectTab(1));
-        tabDash = smallButton("Dashboard", v -> selectTab(2));
-        tabFleet = smallButton("Fleet", v -> selectTab(3));
-        bar.addView(tabHome);
-        bar.addView(space(4));
-        bar.addView(tabAria);
-        bar.addView(space(4));
-        bar.addView(tabDash);
-        bar.addView(space(4));
-        bar.addView(tabFleet);
+        TextView mark = new TextView(this);
+        mark.setText("ARIA"); mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22); mark.setTypeface(Ui.light());
+        mark.setLetterSpacing(0.35f); mark.setTextColor(Ui.TEXT); Ui.gradientText(mark);
+        bar.addView(mark);
+        View live = new View(this);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(8), dp(8)); dl.leftMargin = dp(10);
+        live.setLayoutParams(dl); live.setBackground(Ui.dot(Ui.CYAN)); Ui.pulse(live);
+        bar.addView(live);
         statusLine = new TextView(this);
-        statusLine.setTextColor(0xFF8B98A9);
+        statusLine.setTextColor(Ui.MUTED);
         statusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        statusLine.setTypeface(Ui.mono());
         statusLine.setGravity(Gravity.END);
+        statusLine.setSingleLine(true);
+        statusLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
         statusLine.setText(statusText());
         statusLine.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(statusLine);
-        bar.addView(space(6));
+        bar.addView(space(8));
         bar.addView(smallButton("⚙", v -> showAgentPanel()));
         colv.addView(bar);
+
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setBackground(Ui.glass(26));
+        tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+        tlp.leftMargin = dp(12); tlp.rightMargin = dp(12); tlp.bottomMargin = dp(6);
+        tabs.setLayoutParams(tlp);
+        tabHome = smallButton("⌂ Home", v -> selectTab(0));
+        tabAria = smallButton("✦ Aria", v -> selectTab(1));
+        tabDash = smallButton("▦ Board", v -> selectTab(2));
+        tabFleet = smallButton("◎ Fleet", v -> selectTab(3));
+        for (Button tb : new Button[]{tabHome, tabAria, tabDash, tabFleet}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            tb.setLayoutParams(lp); tabs.addView(tb);
+        }
+        colv.addView(tabs);
 
         FrameLayout content = new FrameLayout(this);
         content.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -254,10 +272,13 @@ public class MainActivity extends Activity {
         ariaView.setVisibility(which == 1 ? View.VISIBLE : View.GONE);
         dashView.setVisibility(which == 2 ? View.VISIBLE : View.GONE);
         fleetView.setVisibility(which == 3 ? View.VISIBLE : View.GONE);
-        tabHome.setBackgroundColor(which == 0 ? 0xFF2D6FD6 : 0xFF1C2230);
-        tabAria.setBackgroundColor(which == 1 ? 0xFF2D6FD6 : 0xFF1C2230);
-        tabDash.setBackgroundColor(which == 2 ? 0xFF2D6FD6 : 0xFF1C2230);
-        tabFleet.setBackgroundColor(which == 3 ? 0xFF2D6FD6 : 0xFF1C2230);
+        Button[] tbs = {tabHome, tabAria, tabDash, tabFleet};
+        for (int i = 0; i < tbs.length; i++) {
+            tbs[i].setBackground(i == which ? Ui.primary() : null);
+            tbs[i].setTextColor(i == which ? 0xFFFFFFFF : Ui.MUTED);
+        }
+        View shown = which == 0 ? homeView : which == 1 ? ariaView : which == 2 ? dashView : fleetView;
+        shown.setAlpha(0f); shown.animate().alpha(1f).setDuration(220).start();
         if (which == 0) refreshHome();
         if (which == 3 && !fleetLoaded) { fleetLoaded = true; loadDashboard(); }
         if (which == 2 && !dashLoadedOnce) { dashLoadedOnce = true; refreshDashboard(); }
@@ -267,7 +288,7 @@ public class MainActivity extends Activity {
     // ---- Home: the phone command center ----
     private View buildHomeView() {
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(0xFF0D1117);
+        sv.setBackgroundColor(0x00000000);
         homeBody = col();
         homeBody.setPadding(dp(14), dp(12), dp(14), dp(20));
         sv.addView(homeBody);
@@ -286,6 +307,22 @@ public class MainActivity extends Activity {
         head.addView(h);
         head.addView(smallButton("↻", v -> refreshHome()));
         homeBody.addView(head);
+        homeBody.addView(heroCard());
+        // Free, no key: one tap to get the on-device brain (Balanced suits big phones like the Fold).
+        if (LocalLlm.active(this, store) == null && LocalLlm.engineInstalled(this)) {
+            final LocalLlm.Model rec = LocalLlm.byId("qwen2.5-3b");
+            boolean dl = ModelDownloadService.downloading != null;
+            Button free = button(dl ? "⬇ " + ModelDownloadService.status : "✨ Get the free offline brain · no key · " + rec.sizeText(), true);
+            free.setOnClickListener(v -> {
+                if (ModelDownloadService.downloading != null) { showAgentPanel(); return; }
+                if (!LocalLlm.online(this)) { toast("Connect to Wi-Fi to download"); return; }
+                store.setBrain(store.hasApiKey() || store.hasGeminiKey() ? store.brain() : "offline");
+                ModelDownloadService.start(this, rec.id);
+                toast("Downloading the free brain (" + rec.sizeText() + ") — see the notification");
+                free.setText("⬇ Downloading… (see notification)");
+            });
+            homeBody.addView(free);
+        }
 
         // Primary actions
         Button ask = button("Ask Aria", true);
@@ -408,9 +445,54 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** The Home hero: greeting, which brain is thinking right now, and a pulsing orb. */
+    private View heroCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Ui.neon(22));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = dp(6);
+        card.setLayoutParams(lp);
+        View orb = new View(this);
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        g.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+        g.setGradientRadius(dp(30));
+        g.setColors(new int[]{0xFFE0F7FF, Ui.CYAN, 0xFF7C3AED, 0x007C3AED});
+        orb.setBackground(g);
+        orb.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(56)));
+        Ui.pulse(orb);
+        card.addView(orb);
+        LinearLayout tc = new LinearLayout(this); tc.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, -2, 1f); tl.leftMargin = dp(14); tc.setLayoutParams(tl);
+        int hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        TextView hi = new TextView(this);
+        hi.setText(hr < 5 ? "Still up?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening");
+        hi.setTextColor(Ui.TEXT); hi.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20); hi.setTypeface(Ui.light());
+        TextView br = new TextView(this);
+        br.setText(brainText()); br.setTextColor(Ui.MUTED); br.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); br.setTypeface(Ui.mono());
+        tc.addView(hi); tc.addView(br);
+        card.addView(tc);
+        Ui.enter(card);
+        return card;
+    }
+
+    /** One line saying what Aria thinks with right now. */
+    private String brainText() {
+        LocalLlm.Model m = LocalLlm.active(this, store);
+        boolean off = LocalLlm.shouldUse(this, store);
+        if (off && m != null) return "◉ offline brain · " + m.label + " · on-device";
+        boolean gem = "gemini".equals(store.brain()) || (!store.hasApiKey() && store.hasGeminiKey() && !"claude".equals(store.brain()));
+        if (gem && store.hasGeminiKey()) return "◉ gemini · " + store.geminiModel().replace("gemini-", "").replace("-latest", "") + (m != null ? " · offline ready" : "");
+        if (store.hasApiKey()) return "◉ claude · " + store.model().replace("claude-", "") + (m != null ? " · offline ready" : "");
+        if (!store.host().isEmpty()) return "◉ via your PC";
+        return "○ no brain yet — ⚙ → Claude/Gemini key or offline";
+    }
+
     private TextView homeRow(String s) {
         TextView t = new TextView(this);
-        t.setText(s); t.setTextColor(0xFFE6EDF3); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        t.setText(s); t.setTextColor(Ui.TEXT); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         t.setPadding(0, dp(5), 0, dp(5));
         return t;
     }
@@ -418,7 +500,7 @@ public class MainActivity extends Activity {
     // ---- Aria chat view ----
     private View buildAriaView() {
         LinearLayout v = col();
-        v.setBackgroundColor(0xFF0D1117);
+        v.setBackgroundColor(0x00000000);
 
         chatScroll = new ScrollView(this);
         chatScroll.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -457,11 +539,13 @@ public class MainActivity extends Activity {
         acRow.setPadding(dp(12), 0, dp(12), 0);
         TextView acl = new TextView(this);
         acl.setText("Auto-approve changes (skip Allow/Deny prompts)");
-        acl.setTextColor(0xFF8B98A9);
+        acl.setTextColor(Ui.MUTED);
         acl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         acl.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         Switch acsw = new Switch(this);
         acsw.setChecked(allowChanges);
+        acsw.setThumbTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Ui.CYAN, Ui.MUTED}));
+        acsw.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{0x8822D3EE, 0x445F6F92}));
         acsw.setOnCheckedChangeListener((b, on) -> allowChanges = on);
         acRow.addView(acl);
         acRow.addView(acsw);
@@ -471,18 +555,24 @@ public class MainActivity extends Activity {
         LinearLayout inRow = new LinearLayout(this);
         inRow.setOrientation(LinearLayout.HORIZONTAL);
         inRow.setGravity(Gravity.CENTER_VERTICAL);
-        inRow.setPadding(dp(8), dp(4), dp(8), dp(8));
+        inRow.setPadding(dp(8), dp(6), dp(6), dp(6));
+        inRow.setBackground(Ui.neon(28));
+        LinearLayout.LayoutParams irp = new LinearLayout.LayoutParams(-1, -2);
+        irp.leftMargin = dp(10); irp.rightMargin = dp(10); irp.bottomMargin = dp(10); irp.topMargin = dp(4);
+        inRow.setLayoutParams(irp);
         chatInput = new EditText(this);
         chatInput.setHint("Message Aria…");
         chatInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         chatInput.setMaxLines(4);
-        chatInput.setTextColor(0xFFE6EDF3);
-        chatInput.setHintTextColor(0xFF6B7684);
-        chatInput.setBackgroundColor(0xFF161B22);
-        chatInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        chatInput.setTextColor(Ui.TEXT);
+        chatInput.setHintTextColor(Ui.DIM);
+        chatInput.setBackground(null);
+        chatInput.setPadding(dp(12), dp(8), dp(8), dp(8));
         chatInput.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-        sendBtn = button("Send", true);
-        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(-2, -2);
+        sendBtn = button("➤", true);
+        sendBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        sendBtn.setMinWidth(dp(48)); sendBtn.setMinimumWidth(dp(48));
+        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(dp(52), dp(48));
         sbp.leftMargin = dp(8); sbp.topMargin = 0;
         sendBtn.setLayoutParams(sbp);
         sendBtn.setOnClickListener(x -> onSend());
@@ -513,14 +603,14 @@ public class MainActivity extends Activity {
         if ("connected".equals(m)) return false;
         // auto: use the PC when paired; otherwise the phone's own Claude (if a key is set)
         if (!store.host().isEmpty()) return false;
-        return store.hasApiKey();
+        return store.canThink();
     }
 
     /** Route one prompt to Standalone (on-device Claude) or Connected (PC relay). */
     private void dispatch(String text) {
         if (effectiveStandalone()) {
-            if (!store.hasApiKey()) {
-                if (ariaBubble != null) ariaBubble.setText("No API key yet — add your Anthropic key in ⚙ → Assistant, or pair a PC for Connected mode.");
+            if (!store.canThink()) {
+                if (ariaBubble != null) ariaBubble.setText("No brain yet — add an Anthropic key or download the offline brain in ⚙ → Assistant, or pair a PC.");
                 ariaBubble = null; setBusy(false); return;
             }
             runStandalone(text);
@@ -555,7 +645,7 @@ public class MainActivity extends Activity {
                 ariaBubble = null; setBusy(false); scrollDown(); }); }
             public void onError(final String m) { runOnUiThread(() -> {
                 if (ariaBubble != null && "…".equals(ariaBubble.getText().toString())) chatLog.removeView(ariaBubble);
-                ariaBubble = null; TextView tv = addBubble(false, "⚠ " + m); tv.setTextColor(0xFFF0883E); setBusy(false); }); }
+                ariaBubble = null; TextView tv = addBubble(false, "⚠ " + m); tv.setTextColor(Ui.AMBER); setBusy(false); }); }
         }, gate);
     }
 
@@ -595,7 +685,7 @@ public class MainActivity extends Activity {
         if (body == null) {
             TextView head = new TextView(this);
             head.setText("▸ " + (device == null || device.isEmpty() ? "device" : device));
-            head.setTextColor(0xFF58A6FF);
+            head.setTextColor(Ui.CYAN);
             head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             head.setPadding(dp(2), dp(10), dp(2), dp(2));
             chatLog.addView(head);
@@ -609,11 +699,13 @@ public class MainActivity extends Activity {
     private TextView addBubble(boolean user, String text) {
         TextView t = new TextView(this);
         t.setText(text);
-        t.setTextColor(user ? 0xFFFFFFFF : 0xFFE6EDF3);
+        t.setTextColor(user ? 0xFFFFFFFF : Ui.TEXT);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        t.setBackgroundColor(user ? 0xFF2D6FD6 : 0xFF161B22);
-        t.setPadding(dp(12), dp(10), dp(12), dp(10));
+        t.setBackground(Ui.bubble(user));
+        t.setPadding(dp(14), dp(11), dp(14), dp(11));
+        t.setLineSpacing(dp(2), 1f);
         t.setTextIsSelectable(true);
+        Ui.enter(t);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.gravity = user ? Gravity.END : Gravity.START;
         lp.topMargin = dp(6);
@@ -628,7 +720,7 @@ public class MainActivity extends Activity {
     private void addNote(String text) {
         TextView t = new TextView(this);
         t.setText(text);
-        t.setTextColor(0xFF6B7684);
+        t.setTextColor(Ui.DIM);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setPadding(dp(2), dp(4), dp(2), dp(8));
         chatLog.addView(t);
@@ -636,11 +728,15 @@ public class MainActivity extends Activity {
 
     private void addToolChip(String name) {
         TextView t = new TextView(this);
-        t.setText("⚙ " + friendlyTool(name));
-        t.setTextColor(0xFF8B98A9);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setText("◇ " + friendlyTool(name));
+        t.setTextColor(Ui.CYAN);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        t.setTypeface(Ui.mono());
+        t.setBackground(Ui.neon(12));
+        t.setPadding(dp(10), dp(4), dp(10), dp(4));
+        Ui.enter(t);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.topMargin = dp(4);
+        lp.topMargin = dp(6);
         t.setLayoutParams(lp);
         chatLog.addView(t);
         scrollDown();
@@ -650,9 +746,10 @@ public class MainActivity extends Activity {
     private void addResultLine(String text) {
         if (text == null || text.isEmpty()) return;
         TextView t = new TextView(this);
-        t.setText("   → " + text);
-        t.setTextColor(0xFF6B7684);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setText("└ " + text);
+        t.setTextColor(Ui.DIM);
+        t.setTypeface(Ui.mono());
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.leftMargin = dp(8);
         t.setLayoutParams(lp);
@@ -713,7 +810,7 @@ public class MainActivity extends Activity {
     private void addApprovalCard(String tool, String inputJson, final Decision onDecide) {
         final LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundColor(0xFF2A2113); // amber-ish tint
+        card.setBackground(Ui.amber()); // amber-ish tint
         card.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
         clp.topMargin = dp(8);
@@ -721,12 +818,12 @@ public class MainActivity extends Activity {
 
         TextView h = new TextView(this);
         h.setText("⚠ Approve: " + friendlyTool(tool) + "?");
-        h.setTextColor(0xFFF0883E); h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        h.setTextColor(Ui.AMBER); h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         card.addView(h);
         String detail = approvalDetail(inputJson);
         if (!detail.isEmpty()) {
             TextView d = new TextView(this);
-            d.setText(detail); d.setTextColor(0xFFE6EDF3); d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            d.setText(detail); d.setTextColor(Ui.TEXT); d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             d.setMaxLines(6); d.setTextIsSelectable(true);
             card.addView(d);
         }
@@ -744,7 +841,7 @@ public class MainActivity extends Activity {
             onDecide.decide(ok);
             allow.setEnabled(false); deny.setEnabled(false);
             h.setText((ok ? "✓ Allowed: " : "✕ Denied: ") + friendlyTool(tool));
-            h.setTextColor(ok ? 0xFF3FB950 : 0xFF8B98A9);
+            h.setTextColor(ok ? Ui.GREEN : Ui.MUTED);
         };
         allow.setOnClickListener(decide);
         deny.setOnClickListener(decide);
@@ -810,7 +907,7 @@ public class MainActivity extends Activity {
                 if (ariaBubble != null && "…".equals(ariaBubble.getText().toString())) chatLog.removeView(ariaBubble);
                 ariaBubble = null;
                 TextView t = addBubble(false, "⚠ " + message);
-                t.setTextColor(0xFFF0883E);
+                t.setTextColor(Ui.AMBER);
                 setBusy(false);
             });
         }
@@ -843,7 +940,7 @@ public class MainActivity extends Activity {
                 TextView b = fleetBody(device);
                 if (!ok && error != null && !error.isEmpty()) {
                     b.setText("⚠ " + error);
-                    b.setTextColor(0xFFF0883E);
+                    b.setTextColor(Ui.AMBER);
                 } else if ("…".equals(b.getText().toString())) {
                     b.setText(text == null || text.isEmpty() ? "(no output)" : text);
                 }
@@ -864,7 +961,7 @@ public class MainActivity extends Activity {
     // ---- Dashboard view (native: Aria fleet + notifications + local models) ----
     private View buildDashboardView() {
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(0xFF0D1117);
+        sv.setBackgroundColor(0x00000000);
         dashBody = col();
         dashBody.setPadding(dp(14), dp(12), dp(14), dp(20));
         sv.addView(dashBody);
@@ -972,15 +1069,15 @@ public class MainActivity extends Activity {
         row.setPadding(0, dp(8), 0, dp(8));
         TextView dot = new TextView(this);
         dot.setText(on ? "●" : "○");
-        dot.setTextColor(on ? 0xFF3FB950 : 0xFF6B7684);
+        dot.setTextColor(on ? Ui.GREEN : Ui.DIM);
         dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         dot.setPadding(0, 0, dp(10), 0);
         row.addView(dot);
         LinearLayout tc = new LinearLayout(this);
         tc.setOrientation(LinearLayout.VERTICAL);
         tc.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView t = new TextView(this); t.setText(name); t.setTextColor(0xFFE6EDF3); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        TextView s = new TextView(this); s.setText(sub); s.setTextColor(0xFF8B98A9); s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        TextView t = new TextView(this); t.setText(name); t.setTextColor(Ui.TEXT); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        TextView s = new TextView(this); s.setText(sub); s.setTextColor(Ui.MUTED); s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tc.addView(t); tc.addView(s);
         row.addView(tc);
         return row;
@@ -993,7 +1090,7 @@ public class MainActivity extends Activity {
         final String code = n.optString("code", "");
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundColor(0xFF161B22);
+        card.setBackground(Ui.card());
         card.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(8);
@@ -1001,17 +1098,17 @@ public class MainActivity extends Activity {
 
         TextView hdr = new TextView(this);
         hdr.setText(app + (tTitle.isEmpty() ? "" : "  —  " + tTitle));
-        hdr.setTextColor(0xFF58A6FF); hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hdr.setTextColor(Ui.CYAN); hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         card.addView(hdr);
         if (!text.isEmpty()) {
             TextView body = new TextView(this);
-            body.setText(text); body.setTextColor(0xFFE6EDF3); body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            body.setText(text); body.setTextColor(Ui.TEXT); body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             body.setMaxLines(4);
             card.addView(body);
         }
         if (!code.isEmpty()) {
             TextView c = new TextView(this);
-            c.setText("Code: " + code); c.setTextColor(0xFFF0883E); c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            c.setText("Code: " + code); c.setTextColor(Ui.AMBER); c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             c.setTextIsSelectable(true);
             card.addView(c);
         }
@@ -1029,7 +1126,7 @@ public class MainActivity extends Activity {
 
     private TextView errLine(String s) {
         TextView t = new TextView(this); t.setText("⚠ " + s);
-        t.setTextColor(0xFFF0883E); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTextColor(Ui.AMBER); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setPadding(0, dp(4), 0, dp(4));
         return t;
     }
@@ -1115,12 +1212,75 @@ public class MainActivity extends Activity {
         return "PC " + store.host() + "   ·   " + conn;
     }
 
+    // ---------- offline brain (on-device model, no API key) ----------
+    private void addOfflineBrain(LinearLayout c) {
+        c.addView(sectionLabel("Brain"));
+        c.addView(hint("Which AI Aria thinks with. Auto: Claude if you have a key and internet, else Gemini, else the "
+                + "offline brain on this phone."));
+        c.addView(segmented(new String[]{"auto", "claude", "gemini", "offline"}, new String[]{"Auto", "Claude", "Gemini", "Offline"},
+                store.brain(), b -> { store.setBrain(b); showAgentPanel(); }));
+
+        c.addView(sectionLabel("Gemini (Google)"));
+        c.addView(hint(store.hasGeminiKey() ? "Gemini key is set (encrypted in the Android Keystore)."
+                : "Paste a Gemini API key from aistudio.google.com (free tier available). Stored encrypted on this phone only."));
+        final EditText gk = field("Gemini API key", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        c.addView(gk);
+        c.addView(actionRow("Save Gemini key", "Encrypts and stores it on this phone only.", "Save", v -> {
+            String k = gk.getText().toString().trim();
+            if (k.isEmpty()) { toast("Enter a key first"); return; }
+            store.setGeminiKey(k); gk.setText(""); toast("Gemini key saved"); showAgentPanel();
+        }));
+        if (store.hasGeminiKey())
+            c.addView(actionRow("Forget Gemini key", "Remove it from this phone.", "Forget", v -> { store.setGeminiKey(""); showAgentPanel(); }));
+        c.addView(segmented(new String[]{"gemini-flash-latest", "gemini-pro-latest"}, new String[]{"Gemini Flash", "Gemini Pro"},
+                store.geminiModel(), m -> { store.setGeminiModel(m); showAgentPanel(); }));
+
+        c.addView(sectionLabel("Offline brain (no API, no internet)"));
+        c.addView(hint("An open model that runs entirely on this phone. Weaker than Claude/Gemini (simple tasks, "
+                + "short answers), no web search, more battery. Your Fold-class phone runs Balanced or Smart well."));
+        if (!LocalLlm.engineInstalled(this)) {
+            TextView w = hint("⚠ This build doesn't include the offline engine (it ships in the CI builds for 64-bit ARM phones).");
+            w.setTextColor(Ui.AMBER); c.addView(w);
+        }
+        final TextView live = hint(ModelDownloadService.status);
+        c.addView(live);
+        LocalLlm.Model active = LocalLlm.active(this, store);
+        for (final LocalLlm.Model m : LocalLlm.MODELS) {
+            boolean have = LocalLlm.installed(this, m);
+            boolean isActive = active != null && active.id.equals(m.id);
+            String sub = m.desc + " · " + m.sizeText() + (have ? (isActive ? " · ✓ in use" : " · downloaded") : "");
+            if (have && !isActive) {
+                c.addView(actionRow(m.label, sub, "Use", v -> { store.setOfflineModel(m.id); LocalLlm.stop(); showAgentPanel(); }));
+            } else if (have) {
+                c.addView(actionRow(m.label, sub, "Delete", v -> {
+                    LocalLlm.stop(); LocalLlm.file(this, m).delete(); toast(m.label + " removed"); showAgentPanel(); }));
+            } else if (m.id.equals(ModelDownloadService.downloading)) {
+                c.addView(actionRow(m.label, sub, "Pause", v -> { ModelDownloadService.cancel(this); }));
+            } else {
+                c.addView(actionRow(m.label, sub, "Download", v -> {
+                    if (ModelDownloadService.downloading != null) { toast("Another model is downloading"); return; }
+                    if (!LocalLlm.online(this)) { toast("Connect to Wi-Fi to download"); return; }
+                    ModelDownloadService.start(this, m.id);
+                    toast("Downloading " + m.label + " (" + m.sizeText() + ") — see the notification");
+                    live.postDelayed(this::showAgentPanel, 600);
+                }));
+            }
+        }
+        // keep the status line live while a download runs
+        final Runnable tick = new Runnable() { public void run() {
+            if (!live.isAttachedToWindow()) return;
+            live.setText(ModelDownloadService.status);
+            if (ModelDownloadService.downloading != null) live.postDelayed(this, 1000);
+        }};
+        live.postDelayed(tick, 1000);
+    }
+
     // ---------- phone-access panel ----------
     private void showAgentPanel() {
         ScrollView sv = new ScrollView(this);
         LinearLayout c = col();
         c.setPadding(dp(20), dp(20), dp(20), dp(20));
-        c.setBackgroundColor(0xFF0D1117);
+        c.setBackgroundColor(0x00000000);
         c.addView(title("Let the PC use this phone"));
         c.addView(hint("Turn these on so your PC (and Claude) can view and control this phone. You can stop anytime from the notification."));
 
@@ -1145,6 +1305,7 @@ public class MainActivity extends Activity {
         c.addView(hint("Model"));
         c.addView(segmented(new String[]{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"},
                 new String[]{"Sonnet", "Opus", "Haiku"}, store.model(), m -> { store.setModel(m); showAgentPanel(); }));
+        addOfflineBrain(c);
         // Gmail, so Standalone can search/read/send email on the phone without a PC
         c.addView(hint(store.hasGmail() ? "Gmail connected — Aria can search, read and send your mail on this phone."
                 : "Connect Gmail so Aria can search/read/send your email on this phone (no PC). Uses the Google OAuth client ID above; add the Gmail API scope to it."));
@@ -1479,7 +1640,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 12);
             return;
         }
-        if (!store.hasApiKey()) toast("Tip: add your Anthropic key in ⚙ → Assistant so Aria can turn what it hears into notes");
+        if (!store.canThink()) toast("Tip: set up a brain in ⚙ → Assistant (key or offline model) so Aria can turn what it hears into notes");
         ListenService.start(this);
         toast("Aria is listening — Stop is in the notification");
         rootView.postDelayed(() -> { if (homeView != null && homeView.getVisibility() == View.VISIBLE) refreshHome(); }, 400);
@@ -1505,25 +1666,32 @@ public class MainActivity extends Activity {
 
     // ---------- tiny UI helpers ----------
     private LinearLayout col() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setLayoutParams(new ViewGroup.LayoutParams(-1, -1)); return l; }
-    private TextView title(String t) { TextView v = new TextView(this); v.setText(t); v.setTextColor(0xFFE6EDF3); v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24); v.setPadding(0, 0, 0, dp(10)); return v; }
-    private TextView hint(String t) { TextView v = new TextView(this); v.setText(t); v.setTextColor(0xFF8B98A9); v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); v.setPadding(0, dp(4), 0, dp(14)); return v; }
-    private TextView sectionLabel(String t) { TextView v = new TextView(this); v.setText(t); v.setTextColor(0xFF58A6FF); v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); v.setPadding(0, dp(14), 0, dp(4)); return v; }
+    private TextView title(String t) {
+        TextView v = new TextView(this); v.setText(t); v.setTextColor(Ui.TEXT); v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        v.setTypeface(Ui.light()); v.setLetterSpacing(0.02f); v.setPadding(0, 0, 0, dp(10)); Ui.gradientText(v); return v; }
+    private TextView hint(String t) { TextView v = new TextView(this); v.setText(t); v.setTextColor(Ui.MUTED); v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); v.setPadding(0, dp(4), 0, dp(14)); return v; }
+    private TextView sectionLabel(String t) {
+        TextView v = new TextView(this); v.setText("◆  " + t.toUpperCase(java.util.Locale.ROOT)); v.setTextColor(Ui.CYAN);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); v.setTypeface(Ui.medium()); v.setLetterSpacing(0.18f);
+        v.setPadding(0, dp(22), 0, dp(6)); return v; }
     private EditText field(String hintTxt, int type) {
         EditText e = new EditText(this); e.setHint(hintTxt); e.setInputType(type);
-        e.setTextColor(0xFFE6EDF3); e.setHintTextColor(0xFF6B7684); e.setBackgroundColor(0xFF161B22);
+        e.setTextColor(Ui.TEXT); e.setHintTextColor(Ui.DIM); e.setBackground(Ui.neon(14));
         e.setPadding(dp(12), dp(12), dp(12), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = dp(10); e.setLayoutParams(lp);
         return e;
     }
     private Button button(String t, boolean primary) {
         Button b = new Button(this); b.setText(t); b.setAllCaps(false);
-        b.setTextColor(primary ? 0xFFFFFFFF : 0xFFE6EDF3); b.setBackgroundColor(primary ? 0xFF2D6FD6 : 0xFF1C2230);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(8); b.setLayoutParams(lp);
+        b.setTextColor(primary ? 0xFFFFFFFF : Ui.TEXT); b.setBackground(primary ? Ui.primary() : Ui.chip());
+        b.setTypeface(Ui.medium()); b.setLetterSpacing(0.04f); b.setStateListAnimator(null); b.setMinHeight(dp(48));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(10); b.setLayoutParams(lp);
         return b;
     }
     private Button smallButton(String t, View.OnClickListener l) {
         Button b = new Button(this); b.setText(t); b.setAllCaps(false); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        b.setTextColor(0xFFE6EDF3); b.setBackgroundColor(0xFF1C2230); b.setPadding(dp(10), dp(6), dp(10), dp(6));
+        b.setTextColor(Ui.TEXT); b.setBackground(Ui.chip()); b.setPadding(dp(14), dp(6), dp(14), dp(6));
+        b.setStateListAnimator(null); b.setMinHeight(dp(38)); b.setMinimumHeight(dp(38)); b.setMinWidth(0); b.setMinimumWidth(0);
         b.setOnClickListener(l); return b;
     }
     private View space(int w) { View v = new View(this); v.setLayoutParams(new LinearLayout.LayoutParams(dp(w), 1)); return v; }
@@ -1536,7 +1704,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < values.length; i++) {
             final String val = values[i];
             Button b = smallButton(labels[i], v -> { if (!val.equals(current)) onPick.pick(val); });
-            b.setBackgroundColor(val.equals(current) ? 0xFF2D6FD6 : 0xFF1C2230);
+            b.setBackground(val.equals(current) ? Ui.primary() : Ui.chip());
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
             if (i < values.length - 1) lp.rightMargin = dp(6);
             b.setLayoutParams(lp);
@@ -1552,25 +1720,34 @@ public class MainActivity extends Activity {
     }
     private View toggleRow(String label, boolean on, final BoolSetter setter) {
         LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(10), 0, dp(10));
-        TextView t = new TextView(this); t.setText(label); t.setTextColor(0xFFE6EDF3); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tile(row);
+        TextView t = new TextView(this); t.setText(label); t.setTextColor(Ui.TEXT); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         Switch sw = new Switch(this); sw.setChecked(on);
+        sw.setThumbTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Ui.CYAN, Ui.MUTED}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{0x8822D3EE, 0x445F6F92}));
         sw.setOnCheckedChangeListener((b, v) -> setter.set(v));
         row.addView(t); row.addView(sw);
         return row;
     }
     private View actionRow(String label, String sub, String btn, View.OnClickListener l) {
         LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(10), 0, dp(10));
+        tile(row);
         LinearLayout tc = new LinearLayout(this); tc.setOrientation(LinearLayout.VERTICAL);
         tc.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView t = new TextView(this); t.setText(label); t.setTextColor(0xFFE6EDF3); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        TextView s = new TextView(this); s.setText(sub); s.setTextColor(0xFF8B98A9); s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        TextView t = new TextView(this); t.setText(label); t.setTextColor(Ui.TEXT); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        TextView s = new TextView(this); s.setText(sub); s.setTextColor(Ui.MUTED); s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tc.addView(t); tc.addView(s);
         Button b = smallButton(btn, l);
         row.addView(tc); row.addView(b);
         return row;
+    }
+    /** Make a row a glass tile with breathing room. */
+    private void tile(LinearLayout row) {
+        row.setBackground(Ui.glass(16));
+        row.setPadding(dp(14), dp(12), dp(10), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(4); lp.bottomMargin = dp(4);
+        row.setLayoutParams(lp);
     }
     private int dp(int d) { return (int) (d * getResources().getDisplayMetrics().density); }
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }

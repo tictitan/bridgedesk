@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a signed Aria for Wear OS APK (Galaxy Watch 4+, Pixel Watch, …) with the Android
 # command-line tools only — same pipeline as android/build.sh. It also compiles a few shared,
-# phone-agnostic classes from ../android/src (Store, SecureKey, GoogleAuth, WsClient, AiClient)
+# phone-agnostic classes from ../android/src (Store, SecureKey, GoogleAuth, WsClient, AiClient, LocalLlm)
 # so the watch reuses the phone's pinned-TLS hub client and Keystore-encrypted key storage.
 set -euo pipefail
 
@@ -34,7 +34,7 @@ echo "[2/7] link resources + manifest"
 echo "[3/7] javac"
 {
   find "$HERE/src" "$OUT/gen" -name '*.java'
-  for f in Store SecureKey GoogleAuth WsClient AiClient; do echo "$SHARED/$f.java"; done
+  for f in Store SecureKey GoogleAuth WsClient AiClient LocalLlm; do echo "$SHARED/$f.java"; done
 } > "$OUT/sources.raw"
 if command -v cygpath >/dev/null 2>&1; then
   JAVAC_CP="$(cygpath -w "$PLATFORM")"; JAVAC_OUT="$(cygpath -w "$OUT/classes")"

@@ -42,7 +42,7 @@ public class Anthropic {
           + "date or detail worth keeping, call remember; use recall to look it up. Keep replies short.\n"
           + "You can operate ANY app like a person would: open_app, read_screen (numbered elements), "
           + "tap (by id or text), type_text, scroll, press (back/home/…), and share_to_app (e.g. hand text "
-          + "to the Claude app). Work step by step: read_screen, do ONE action, read_screen again to "
+          + "to the Claude app or the Gemini app). Work step by step: read_screen, do ONE action, read_screen again to "
           + "confirm, repeat. Prefer the direct tools (email_*, send_sms, set_alarm…) when one fits.\n"
           + "Safety: reading is free; anything that CHANGES things (taps, typing, sharing, write_file, "
           + "run_sh, set_clipboard, send_sms, dial, sending email) asks the user to Allow or Deny — if denied, "
@@ -58,7 +58,17 @@ public class Anthropic {
 
     private final JSONArray messages = new JSONArray(); // conversation so far
 
-    public synchronized void reset() { while (messages.length() > 0) messages.remove(0); }
+    private final JSONArray local = new JSONArray();    // offline-model conversation (OpenAI format)
+    private final JSONArray gem = new JSONArray();      // Gemini conversation (contents/parts)
+
+    public synchronized void reset() {
+        while (messages.length() > 0) messages.remove(0);
+        while (gem.length() > 0) gem.remove(0);
+        while (local.length() > 0) local.remove(0);
+    }
+
+    /** True when the last/next turn runs on the offline on-device model. */
+    public static boolean offlineNow(Context ctx, Store st) { return LocalLlm.shouldUse(ctx, st); }
 
     // Optional allow-list of tool names (e.g. background listening may only remember/notify).
     private java.util.Set<String> only;
@@ -79,8 +89,10 @@ public class Anthropic {
     public void ask(final Context ctx, final Store st, final String prompt, final Listener cb, final Gate gate) {
         new Thread(() -> {
             try {
+                if (LocalLlm.shouldUse(ctx, st)) { askLocal(ctx, st, prompt, cb, gate); return; }
+                if (useGemini(ctx, st)) { askGemini(ctx, st, prompt, cb, gate); return; }
                 String key = st.apiKey();
-                if (key.isEmpty()) { cb.onError("No API key set — add your Anthropic key in Settings."); return; }
+                if (key.isEmpty()) { cb.onError("No brain yet — add an Anthropic key or download the offline model in ⚙ → Assistant."); return; }
                 synchronized (this) { messages.put(new JSONObject().put("role", "user").put("content", prompt)); }
 
                 String finalText = "";
@@ -92,7 +104,16 @@ public class Anthropic {
                             .put("messages", messages)
                             .put("tools", tools());
                     JSONObject resp = post(key, body);
-                    if (resp.has("__error")) { cb.onError(resp.optString("__error")); return; }
+                    if (resp.has("__error")) {
+                        String err = resp.optString("__error");
+                        // Auto: no internet / Claude unreachable on the first round → answer offline instead.
+                        if (round == 0 && err.startsWith("network:") && "auto".equals(st.brain()) && LocalLlm.ready(ctx, st)) {
+                            synchronized (this) { messages.remove(messages.length() - 1); }
+                            askLocal(ctx, st, prompt, cb, gate);
+                            return;
+                        }
+                        cb.onError(err); return;
+                    }
 
                     JSONArray content = resp.optJSONArray("content");
                     String stop = resp.optString("stop_reason", "");
@@ -150,16 +171,172 @@ public class Anthropic {
         }, "anthropic").start();
     }
 
-    private JSONObject post(String key, JSONObject body) {
+    // ---------------- Gemini (Google AI Studio key) ----------------
+    private static final String GEMINI = "https://generativelanguage.googleapis.com/v1beta/models/";
+
+    /** Should this turn go to Gemini? (brain = gemini, or auto with no Claude key but a Gemini key.) */
+    static boolean useGemini(Context ctx, Store st) {
+        String b = st.brain();
+        if ("gemini".equals(b)) return true;
+        return "auto".equals(b) && !st.hasApiKey() && st.hasGeminiKey() && LocalLlm.online(ctx);
+    }
+
+    /** Anthropic JSON-schema → Gemini's OpenAPI subset (drop keys it rejects). */
+    private static JSONObject gemSchema(JSONObject s) throws Exception {
+        JSONObject o = new JSONObject();
+        for (String k : new String[]{"type", "description", "enum", "required", "format"}) if (s.has(k)) o.put(k, s.get(k));
+        JSONObject props = s.optJSONObject("properties");
+        if (props != null) {
+            JSONObject p = new JSONObject();
+            java.util.Iterator<String> it = props.keys();
+            while (it.hasNext()) { String k = it.next(); JSONObject v = props.optJSONObject(k); if (v != null) p.put(k, gemSchema(v)); }
+            o.put("properties", p);
+        }
+        JSONObject items = s.optJSONObject("items");
+        if (items != null) o.put("items", gemSchema(items));
+        return o;
+    }
+
+    private void askGemini(Context ctx, Store st, String prompt, Listener cb, Gate gate) throws Exception {
+        String key = st.geminiKey();
+        if (key.isEmpty()) { cb.onError("No Gemini key — add one in ⚙ → Assistant."); return; }
+        JSONArray decls = new JSONArray();
+        JSONArray all = tools();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject t = all.optJSONObject(i);
+            if (t == null || !t.has("input_schema")) continue; // Claude server tools (web search) don't apply
+            JSONObject d = new JSONObject().put("name", t.optString("name")).put("description", t.optString("description"));
+            JSONObject sc = gemSchema(t.getJSONObject("input_schema"));
+            if (sc.optJSONObject("properties") != null && sc.getJSONObject("properties").length() > 0) d.put("parameters", sc);
+            decls.put(d);
+        }
+        synchronized (this) { gem.put(new JSONObject().put("role", "user").put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))); }
+        String finalText = "";
+        for (int round = 0; round < MAX_ROUNDS; round++) {
+            JSONObject body = new JSONObject()
+                    .put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", systemPrompt(st)))))
+                    .put("contents", gem);
+            if (decls.length() > 0) body.put("tools", new JSONArray().put(new JSONObject().put("functionDeclarations", decls)));
+            JSONObject resp = postJson(GEMINI + st.geminiModel() + ":generateContent", body, "x-goog-api-key", key);
+            if (resp.has("__error")) {
+                String err = resp.optString("__error");
+                if (round == 0 && err.startsWith("network:") && "auto".equals(st.brain()) && LocalLlm.ready(ctx, st)) {
+                    synchronized (this) { gem.remove(gem.length() - 1); }
+                    askLocal(ctx, st, prompt, cb, gate); return;
+                }
+                cb.onError(err.replace("Claude API", "Gemini API")); return;
+            }
+            JSONArray cands = resp.optJSONArray("candidates");
+            JSONObject content = cands == null || cands.length() == 0 ? null : cands.getJSONObject(0).optJSONObject("content");
+            if (content == null) {
+                String why = resp.optJSONObject("promptFeedback") != null ? resp.getJSONObject("promptFeedback").optString("blockReason", "") : "";
+                cb.onDone(finalText.isEmpty() ? (why.isEmpty() ? "(no answer)" : "(blocked: " + why + ")") : finalText); return;
+            }
+            if (!content.has("role")) content.put("role", "model");
+            synchronized (this) { gem.put(content); } // keep verbatim (incl. thought signatures)
+            JSONArray parts = content.optJSONArray("parts");
+            JSONArray responses = new JSONArray();
+            if (parts != null) for (int i = 0; i < parts.length(); i++) {
+                JSONObject p = parts.getJSONObject(i);
+                if (p.has("text") && !p.optBoolean("thought", false)) {
+                    String t = p.optString("text").trim();
+                    if (!t.isEmpty()) { finalText = t; cb.onDelta(t); }
+                } else if (p.has("functionCall")) {
+                    JSONObject fc = p.getJSONObject("functionCall");
+                    String name = fc.optString("name");
+                    JSONObject input = fc.optJSONObject("args"); if (input == null) input = new JSONObject();
+                    cb.onTool(name);
+                    String out;
+                    if (only != null && !only.contains(name)) out = "That tool isn't available here.";
+                    else if (StandaloneTools.isChange(name) && !gate.allow(name, input.toString())) out = "Denied by the user.";
+                    else out = StandaloneTools.execute(ctx, st, name, input);
+                    cb.onToolResult(snippet(out));
+                    JSONObject fr = new JSONObject().put("name", name).put("response", new JSONObject().put("result", out == null ? "" : out));
+                    if (fc.has("id")) fr.put("id", fc.get("id"));
+                    responses.put(new JSONObject().put("functionResponse", fr));
+                }
+            }
+            if (responses.length() == 0) { cb.onDone(finalText); return; }
+            synchronized (this) { gem.put(new JSONObject().put("role", "user").put("parts", responses)); }
+        }
+        cb.onDone(finalText.isEmpty() ? "(stopped after several steps)" : finalText);
+    }
+
+    // ---------------- offline: the on-device model (llama.cpp) ----------------
+    private static final int LOCAL_HISTORY_CHARS = 14000; // ~4k tokens, leaves room in the 8k context
+    private static final int LOCAL_TOOL_OUT = 3000;
+
+    private void askLocal(Context ctx, Store st, String prompt, Listener cb, Gate gate) throws Exception {
+        LocalLlm.ensure(ctx, st, () -> cb.onTool("loading offline brain"));
+        synchronized (this) { local.put(new JSONObject().put("role", "user").put("content", prompt)); }
+        JSONArray oaTools = LocalLlm.openAiTools(tools(), only);
+        String sys = systemPrompt(st) + "\n\nYou are running OFFLINE on the phone's own model: no web search. "
+                + "Use a tool only when it clearly helps; otherwise just answer briefly.";
+        String finalText = "";
+        for (int round = 0; round < MAX_ROUNDS; round++) {
+            JSONArray msgs = new JSONArray().put(new JSONObject().put("role", "system").put("content", sys));
+            synchronized (this) { trimLocal(); for (int i = 0; i < local.length(); i++) msgs.put(local.get(i)); }
+            JSONObject body = new JSONObject()
+                    .put("messages", msgs)
+                    .put("temperature", 0.3)
+                    .put("max_tokens", 1024)
+                    .put("chat_template_kwargs", new JSONObject().put("enable_thinking", false));
+            if (oaTools.length() > 0) body.put("tools", oaTools);
+            JSONObject resp = LocalLlm.chat(body);
+            JSONObject msg = resp.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+            String text = msg.optString("content", "");
+            if ("null".equals(text)) text = "";
+            text = text.replaceAll("(?s)<think>.*?</think>", "").trim();
+            if (!text.isEmpty()) { finalText = text; cb.onDelta(text); }
+            JSONArray calls = msg.optJSONArray("tool_calls");
+            JSONObject keep = new JSONObject().put("role", "assistant").put("content", text);
+            if (calls != null && calls.length() > 0) keep.put("tool_calls", calls);
+            synchronized (this) { local.put(keep); }
+            if (calls == null || calls.length() == 0) { cb.onDone(finalText); return; }
+            for (int i = 0; i < calls.length(); i++) {
+                JSONObject call = calls.getJSONObject(i);
+                JSONObject fn = call.optJSONObject("function");
+                String name = fn == null ? "" : fn.optString("name");
+                JSONObject input;
+                try { input = new JSONObject(fn == null ? "{}" : fn.optString("arguments", "{}")); } catch (Exception e) { input = new JSONObject(); }
+                cb.onTool(name);
+                String out;
+                if (!LocalLlm.TOOLS.contains(name) || (only != null && !only.contains(name))) out = "That tool isn't available here.";
+                else if (StandaloneTools.isChange(name) && !gate.allow(name, input.toString())) out = "Denied by the user.";
+                else out = StandaloneTools.execute(ctx, st, name, input);
+                cb.onToolResult(snippet(out));
+                if (out != null && out.length() > LOCAL_TOOL_OUT) out = out.substring(0, LOCAL_TOOL_OUT) + "…(truncated)";
+                synchronized (this) {
+                    local.put(new JSONObject().put("role", "tool").put("tool_call_id", call.optString("id")).put("content", out == null ? "" : out));
+                }
+            }
+        }
+        cb.onDone(finalText.isEmpty() ? "(stopped after several steps)" : finalText);
+    }
+
+    /** Drop the oldest turns so the offline model's small context isn't overrun. */
+    private void trimLocal() {
+        // Remove whole earlier exchanges (user → … up to the next user); the current one is always kept.
+        while (local.toString().length() > LOCAL_HISTORY_CHARS) {
+            int next = -1;
+            for (int i = 1; i < local.length(); i++) if ("user".equals(local.optJSONObject(i).optString("role"))) { next = i; break; }
+            if (next <= 0) break;
+            for (int i = 0; i < next; i++) local.remove(0);
+        }
+    }
+
+    private JSONObject post(String key, JSONObject body) { return postJson(URL, body, "x-api-key", key); }
+
+    private JSONObject postJson(String url, JSONObject body, String keyHeader, String key) {
         try {
-            HttpsURLConnection c = (HttpsURLConnection) new URL(URL).openConnection();
+            HttpsURLConnection c = (HttpsURLConnection) new URL(url).openConnection();
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setConnectTimeout(20000);
             c.setReadTimeout(180000);
             c.setRequestProperty("content-type", "application/json");
-            c.setRequestProperty("x-api-key", key);
-            c.setRequestProperty("anthropic-version", VERSION);
+            c.setRequestProperty(keyHeader, key);
+            if (url.equals(URL)) c.setRequestProperty("anthropic-version", VERSION);
             try (OutputStream os = c.getOutputStream()) { os.write(body.toString().getBytes("UTF-8")); }
             int code = c.getResponseCode();
             InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
