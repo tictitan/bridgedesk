@@ -28,7 +28,7 @@ public class Api {
 
     private static String send(Store st, String method, String path, String json) throws Exception {
         String sep = path.contains("?") ? "&" : "?";
-        String url = "https://" + st.host() + ":" + st.port() + path + sep + "key=" + enc(st.key());
+        String url = "https://" + RelayBridge.host(st) + ":" + RelayBridge.port(st) + path + sep + "key=" + enc(st.key());
         String gid = GoogleAuth.freshIdToken(st);
         if (!gid.isEmpty()) url += "&gid=" + enc(gid);
 

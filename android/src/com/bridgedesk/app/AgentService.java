@@ -83,15 +83,19 @@ public class AgentService extends Service {
                 String path = "/link?key=" + enc(store.key());
                 String gid = GoogleAuth.freshIdToken(store);
                 if (!gid.isEmpty()) path += "&gid=" + enc(gid);
-                ws.connect(host, store.port(), path, store.fingerprint(), new WsClient.Listener() {
+                String ch = RelayBridge.host(store);
+                int cp = RelayBridge.port(store);
+                final boolean viaRelay = "127.0.0.1".equals(ch) && !"127.0.0.1".equals(host);
+                ws.connect(ch, cp, path, store.fingerprint(), new WsClient.Listener() {
                     public void onOpen() {
                         connected = true;
-                        updateNote("Connected to " + store.host());
+                        updateNote(viaRelay ? "Connected to your PC via Cloudflare" : "Connected to " + store.host());
                         try { ws.sendText(hello().toString()); } catch (Exception ignored) {}
                     }
                     public void onText(String msg) { pool.execute(() -> handle(msg)); }
                     public void onClose(String reason) {
                         connected = false;
+                        RelayBridge.recheck(); // the network may have changed: re-pick direct vs relay
                         updateNote("Reconnecting…");
                         synchronized (done) { done.notifyAll(); }
                     }

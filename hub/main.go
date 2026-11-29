@@ -57,6 +57,28 @@ func main() {
 			cfg.Save()
 			fmt.Println("new access key:", cfg.AccessKey)
 			return
+		case "relay":
+			// bridgedesk relay <url>   |   relay off   |   relay   (print the anywhere pairing link)
+			attachParentConsole()
+			cfg, _ := loadConfig()
+			if len(os.Args) > 2 {
+				if os.Args[2] == "off" {
+					cfg.RelayURL = ""
+				} else {
+					cfg.RelayURL = strings.TrimSpace(os.Args[2])
+				}
+				cfg.ensureRelayIdentity()
+				cfg.Save()
+			}
+			if cfg.RelayURL == "" {
+				fmt.Println("relay: off   (turn on with: BridgeDesk relay https://aria-relay.<you>.workers.dev)")
+				return
+			}
+			_, fp, _ := loadOrCreateCert()
+			fmt.Println("relay:", cfg.RelayURL, " hub id:", cfg.RelayID)
+			fmt.Println("restart BridgeDesk to apply, then pair from anywhere with:")
+			fmt.Println(" ", pairLink(cfg, "", fp))
+			return
 		case "google":
 			// bridgedesk google on <email>[,<email2>...]   |   google off   |   google status
 			attachParentConsole()
@@ -225,6 +247,7 @@ Usage:
   bridgedesk --background start without the info dialog (used by autostart)
   bridgedesk status       print access key, fingerprint and connection URLs
   bridgedesk newkey       generate a fresh access key
+  bridgedesk relay <url>  reach this PC from anywhere via your Cloudflare relay (relay off = stop)
   bridgedesk help         show this help
 
 Config & certificate live in the BridgeDesk app-data folder.`

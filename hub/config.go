@@ -32,6 +32,10 @@ type LinkTarget struct {
 	URL         string `json:"url"`         // https://host:47810
 	Key         string `json:"key"`         // access key of the remote hub
 	Fingerprint string `json:"fingerprint"` // SHA-256 of the remote hub certificate (pinned)
+	// Set when the remote hub is reached through the Cloudflare relay instead of host:port.
+	RelayURL  string `json:"relayUrl,omitempty"`
+	RelayID   string `json:"relayId,omitempty"`
+	RelayJoin string `json:"relayJoin,omitempty"`
 }
 
 type Config struct {
@@ -62,6 +66,12 @@ type Config struct {
 	RequireGoogle bool     `json:"requireGoogle"`
 	GoogleEmails  []string `json:"googleEmails"`  // allowed verified emails (lower-cased on check)
 	GoogleClients []string `json:"googleClients"` // optional accepted `aud` client IDs; empty = any Google client
+
+	// Cloudflare relay (see relay.go): reach this hub from anywhere without a fixed IP.
+	RelayURL    string `json:"relayUrl"`              // e.g. https://aria-relay.<you>.workers.dev ("" = off)
+	RelayID     string `json:"relayId"`               // this hub's public id on the relay
+	RelaySecret string `json:"relaySecret,omitempty"` // proves to the relay that we own RelayID
+	RelayJoin   string `json:"relayJoin,omitempty"`   // token clients present to reach us (in the pairing link)
 
 	// Mailboxes Aria can read/help with from the phone (Gmail + Outlook/Microsoft 365).
 	EmailAccounts []EmailAccount `json:"emailAccounts"`

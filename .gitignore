@@ -11,3 +11,5 @@ wear/Aria-Watch.apk
 wear/Aria-Watch.apk.idsig
 android/jniLibs/
 android/native/llama.cpp/
+relay/node_modules/
+relay/.wrangler/

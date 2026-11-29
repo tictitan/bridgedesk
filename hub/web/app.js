@@ -1165,7 +1165,7 @@ const Pair = {
     this.render();
   },
   host() { const sel = $("#pairAddrSel"); return (sel && sel.value) || this.s.primaryHost || (this.s.addresses || [])[0] || ""; },
-  link() { return `bd://${this.host()}:${this.s.lanPort}?key=${encodeURIComponent(this.s.accessKey)}&fp=${this.s.fingerprint}`; },
+  link() { return pairLinkOf(this.s, this.host()); },
   render() {
     const s = this.s;
     $("#pairAddr").textContent = this.host() || "—";
@@ -1176,7 +1176,7 @@ const Pair = {
     else if (!(s.addresses || []).length) { warn.style.display = "block"; warn.textContent = "⚠ No network address — connect this PC to Wi‑Fi/Ethernet."; }
     else warn.style.display = "none";
     const host = $("#qr"); host.innerHTML = "";
-    if (!this.host()) return;
+    if (!this.host() && !s.relayId) return;
     try {
       const qr = window.qrcode(0, "M");
       qr.addData(this.link());
@@ -1193,13 +1193,21 @@ const Links = {
     if (this.bound) return; this.bound = true;
     const add = $("#linkAdd"); if (!add) return;
     add.onclick = async () => {
-      const host = $("#linkHost").value.trim();
-      const port = +($("#linkPort").value || 47810);
-      const key = $("#linkKey").value.trim();
-      if (!host || !key) { $("#linkMsg").textContent = "Enter the other PC's address and access key."; return; }
+      let host = $("#linkHost").value.trim();
+      let port = +($("#linkPort").value || 47810);
+      let key = $("#linkKey").value.trim();
+      let body = null;
+      if (host.startsWith("bd://")) { // a pasted pairing link: may route through the Cloudflare relay
+        const u = new URL(host.replace(/^bd:/, "https:"));
+        const q = u.searchParams;
+        key = q.get("key") || key; port = +(u.port || 47810); host = u.hostname;
+        if (q.get("rid")) body = { relay: q.get("relay"), relayId: q.get("rid"), relayJoin: q.get("rt"), key, fingerprint: q.get("fp") || "" };
+        else body = { host, port, key, fingerprint: q.get("fp") || "" };
+      }
+      if (!body && (!host || !key)) { $("#linkMsg").textContent = "Enter the other PC's address and access key."; return; }
       $("#linkMsg").textContent = "Connecting…"; add.disabled = true;
       try {
-        const r = await (await api("/api/links", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host, port, key }) })).json();
+        const r = await (await api("/api/links", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || { host, port, key }) })).json();
         if (r.error) { $("#linkMsg").textContent = "⚠ " + r.error; }
         else { $("#linkMsg").textContent = "✓ Added. It will appear below and in the device switcher once it links."; $("#linkHost").value = ""; $("#linkKey").value = ""; setTimeout(() => { this.render(); refreshDevices(); }, 1200); }
       } catch (e) { $("#linkMsg").textContent = "⚠ " + e.message; }
@@ -1347,6 +1355,17 @@ const Settings = {
         </div>
       </div>
       <div class="card">
+        <h3>Anywhere access</h3>
+        <p class="hint">Reach this PC from any network, with no fixed IP and no port forwarding, through your own Cloudflare relay (see <span class="mono">relay/</span>). The relay only carries encrypted traffic. The access key and certificate pinning still apply.</p>
+        <div class="row"><input type="url" id="setRelay" placeholder="https://aria-relay.&lt;you&gt;.workers.dev" value="${esc(s.relayUrl || "")}" style="flex:1;min-width:220px">
+          <button id="setRelaySave">Save</button></div>
+        <div class="kv" style="margin-top:8px">
+          <div class="k">Status</div><div>${!s.relayUrl ? '<span class="chip">Off</span>' : s.relayOnline ? '<span class="chip" style="color:var(--ok)">Online</span>' : '<span class="chip" style="color:var(--warn)">Connecting…</span> <span class="hint">' + esc(s.relayError || "") + '</span>'}</div>
+          ${s.relayId ? `<div class="k">Hub id</div><div class="mono" style="font-size:12px">${esc(s.relayId)}</div>` : ""}
+        </div>
+        ${s.relayUrl ? '<div class="row" style="margin-top:8px"><button class="danger" id="setRelayRotate">New relay token</button><span class="hint">Re-pair devices that connect through the relay.</span></div>' : ""}
+      </div>
+      <div class="card">
         <h3>Security</h3>
         <div class="kv">
           <div class="k">Access key</div><div class="code" id="setKey">${esc(s.accessKey)}</div>
@@ -1360,6 +1379,8 @@ const Settings = {
     body.insertAdjacentHTML("beforeend", Shares.html());
     body.querySelectorAll(".sw").forEach((sw) => sw.onclick = () => this.toggle(sw));
     $("#setNameSave").onclick = () => this.save({ name: $("#setName").value });
+    $("#setRelaySave").onclick = async () => { await this.save({ relayUrl: $("#setRelay").value.trim() }); setTimeout(() => this.load(), 2500); };
+    const rr = $("#setRelayRotate"); if (rr) rr.onclick = async () => { if (!confirm("Make a new relay token? Devices paired through the relay must be paired again.")) return; await this.save({ rotateRelayJoin: true }); };
     Shares.bind();
     $("#setRotate").onclick = async () => { if (!confirm("Rotate the access key? You'll re-enter it on every device.")) return; await this.save({ rotateKey: true }); toast("Key rotated — reconnecting"); setTimeout(() => location.reload(), 800); };
   },
@@ -1394,12 +1415,19 @@ const Settings = {
     const link = $("#devLink");
     if (link) {
       const host = s.primaryHost || (addrs[0] || "");
-      const bd = `bd://${host}:${s.lanPort}?key=${encodeURIComponent(s.accessKey)}&fp=${s.fingerprint}`;
+      const bd = pairLinkOf(s, host);
       link.textContent = bd;
       link.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(bd); toast("Link copied — paste it into the phone's address box"); };
     }
   },
 };
+
+/* ---------- pairing link (LAN address + optional Cloudflare relay route) ---------- */
+function pairLinkOf(s, host) {
+  const q = new URLSearchParams({ key: s.accessKey, fp: s.fingerprint });
+  if (s.relayId && s.relayHost) { q.set("relay", s.relayHost); q.set("rid", s.relayId); q.set("rt", s.relayJoin); }
+  return `bd://${host || "relay"}:${s.lanPort}?${q.toString()}`;
+}
 
 /* ---------- small DOM utils ---------- */
 function tgl(k, label, sub, on) {
