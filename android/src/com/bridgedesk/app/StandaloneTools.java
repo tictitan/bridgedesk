@@ -39,7 +39,8 @@ public class StandaloneTools {
         a.put(tool("read_calendar", "Upcoming calendar events (title, time, location).", props("days", "integer", "How many days ahead (default 2).", false)));
         // ---- drive any app on the phone (needs Aria's accessibility service) ----
         a.put(tool("read_screen", "See what's on the phone screen right now: the foreground app and numbered elements (text, role, clickable/editable). Call it before tapping and after each action.", obj()));
-        a.put(tool("open_app", "Open an installed app by name (e.g. 'WhatsApp', 'Claude', 'Maps', 'Settings').", req1("name", "App name.")));
+        a.put(tool("open_app", "Open an installed app by name (e.g. 'WhatsApp', 'Claude', 'Maps', 'Settings'). Set work=true for the work-profile copy (e.g. work Outlook/Teams).", openAppSchema()));
+        a.put(tool("work_apps", "List the apps in the phone's work profile (if the user turned on work access).", obj()));
         a.put(tool("tap", "Tap an element from the last read_screen by its id, or the first element showing some text. (change)", tapSchema()));
         a.put(tool("type_text", "Type into an editable field (by id from read_screen, else the focused field). Never used for passwords. (change)", typeSchema()));
         a.put(tool("scroll", "Scroll the current screen.", props("direction", "string", "'down' (default) or 'up'.", false)));
@@ -92,9 +93,22 @@ public class StandaloneTools {
                 case "run_sh":        return Rpc.exec(in.optString("command"), in.optInt("timeout", 60)).toString();
                 case "get_clipboard": return Rpc.clipboardGet(ctx).toString();
                 case "set_clipboard": Rpc.clipboardSet(ctx, in.optString("text")); return "ok";
-                case "list_notifications":
-                    return NotificationService.instance == null ? "notification access not granted on the phone"
-                            : NotificationService.instance.listJson().toString();
+                case "list_notifications": {
+                    if (NotificationService.instance == null) return "notification access not granted on the phone";
+                    JSONArray all = NotificationService.instance.listJson(), out = new JSONArray();
+                    boolean work = WorkProfile.allowedNow(ctx, st);
+                    int hidden = 0;
+                    for (int i = 0; i < all.length(); i++) {
+                        JSONObject o = all.getJSONObject(i);
+                        if (o.optBoolean("work") && !work) { hidden++; continue; }
+                        out.put(o);
+                    }
+                    return hidden == 0 ? out.toString()
+                            : out + "\n(" + hidden + " work-profile notification(s) hidden. " + WorkProfile.hiddenReason(ctx, st) + ")";
+                }
+                case "work_apps":
+                    if (!WorkProfile.allowedNow(ctx, st)) return WorkProfile.hiddenReason(ctx, st);
+                    return WorkProfile.listApps(ctx);
                 case "sms_threads":   return PhoneBridge.threads(ctx, in.optInt("limit", 40)).toString();
                 case "send_sms":      return String.valueOf(PhoneBridge.sendSms(ctx, in.optString("to"), in.optString("text")));
                 case "dial":          return String.valueOf(PhoneBridge.dial(ctx, in.optString("number")));
@@ -102,7 +116,15 @@ public class StandaloneTools {
                 case "http_get":      return httpGet(in.optString("url"));
                 case "read_calendar": return readCalendar(ctx, in.optInt("days", 2));
                 case "read_screen":   { ControlService cs = cs(); if (cs == null) return NO_A11Y; return cs.readScreen().toString(); }
-                case "open_app":      return openApp(ctx, in.optString("name"));
+                case "open_app": {
+                    String appName = in.optString("name");
+                    boolean wantWork = in.optBoolean("work", false) || appName.toLowerCase(Locale.ROOT).contains("work");
+                    if (WorkProfile.allowedNow(ctx, st)) {
+                        android.content.pm.LauncherActivityInfo w = WorkProfile.find(ctx, appName);
+                        if (w != null && (wantWork || findApp(ctx, appName) == null)) { String r = WorkProfile.open(ctx, w); pause(1500); return r; }
+                    } else if (wantWork) return WorkProfile.hiddenReason(ctx, st);
+                    return openApp(ctx, appName);
+                }
                 case "tap": {
                     ControlService cs = cs(); if (cs == null) return NO_A11Y;
                     boolean ok = in.has("id") ? cs.clickElement(in.optInt("id", -1)) : cs.clickText(in.optString("text"));
@@ -126,6 +148,7 @@ public class StandaloneTools {
                 case "notify_me":     return notifyMe(ctx, in.optString("title", "Aria"), in.optString("text"));
                 case "notification_reply":
                     if (NotificationService.instance == null) return "notification access not granted on the phone";
+                    if (isWorkKey(in.optString("key")) && !WorkProfile.allowedNow(ctx, st)) return WorkProfile.hiddenReason(ctx, st);
                     return NotificationService.instance.replyBest(in.optString("key"), in.optString("text"))
                             ? "reply sent" : "that notification has no inline reply (try send_sms or whatsapp instead)";
                 case "email_search":  return gmailSearch(st, in.optString("query", ""), in.optInt("limit", 15));
@@ -239,6 +262,21 @@ public class StandaloneTools {
         catch (android.content.ActivityNotFoundException e) {
             return "Claude".equals(label) ? "the Claude app isn't installed" : label + " can't receive shared text";
         }
+    }
+
+    private static boolean isWorkKey(String key) {
+        try {
+            if (NotificationService.instance == null) return false;
+            JSONArray a = NotificationService.instance.listJson();
+            for (int i = 0; i < a.length(); i++) if (key.equals(a.getJSONObject(i).optString("key"))) return a.getJSONObject(i).optBoolean("work");
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private static JSONObject openAppSchema() {
+        JSONObject s = req1("name", "App name.");
+        try { s.getJSONObject("properties").put("work", new JSONObject().put("type", "boolean").put("description", "Open the work-profile copy.")); } catch (Exception ignored) {}
+        return s;
     }
 
     private static JSONObject tapSchema() {

@@ -53,7 +53,14 @@ public class Anthropic {
     /** Persona plus what Aria has remembered about the user (so it carries across chats). */
     private static String systemPrompt(Store st) {
         String mem = st.memoriesText(40);
-        return mem.isEmpty() ? PERSONA : PERSONA + "\n\nWhat you remember about the user:\n" + mem;
+        StringBuilder sb = new StringBuilder(PERSONA);
+        String me = st.aboutMe();
+        if (!me.isEmpty()) sb.append("\n\nThe user told you this about themselves. Use it to personalise everything:\n").append(me);
+        if (!mem.isEmpty()) sb.append("\n\nWhat you remember about the user:\n").append(mem);
+        if (st.allowWork()) sb.append("\n\nThe phone has a work profile you may help with (work notifications are marked \"work\"; "
+                + "open work apps with open_app work=true). Treat work content as confidential: don't copy it into personal apps, "
+                + "messages or memory unless the user asks.");
+        return sb.toString();
     }
 
     private final JSONArray messages = new JSONArray(); // conversation so far

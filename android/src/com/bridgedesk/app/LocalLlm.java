@@ -198,6 +198,8 @@ public final class LocalLlm {
             "remember", "recall", "notify_me", "list_notifications", "notification_reply",
             "send_sms", "dial", "email_search", "email_read", "device_info", "get_clipboard"));
 
+    static { TOOLS.add("work_apps"); }
+
     /** Anthropic tool schemas → OpenAI function tools (custom tools only; no server tools offline). */
     static JSONArray openAiTools(JSONArray anthropicTools, java.util.Set<String> only) throws Exception {
         JSONArray out = new JSONArray();

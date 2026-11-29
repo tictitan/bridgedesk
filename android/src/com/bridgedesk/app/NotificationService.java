@@ -157,6 +157,7 @@ public class NotificationService extends NotificationListenerService {
         o.put("category", n.category == null ? "" : n.category);
         o.put("sub", str(ex, Notification.EXTRA_SUB_TEXT));
         o.put("clearable", sbn.isClearable());
+        o.put("work", WorkProfile.isWork(sbn.getUser()));
         o.put("ongoing", (n.flags & Notification.FLAG_ONGOING_EVENT) != 0);
         JSONArray acts = new JSONArray();
         if (n.actions != null) for (Notification.Action a : n.actions) {
