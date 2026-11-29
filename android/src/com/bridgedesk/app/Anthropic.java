@@ -40,9 +40,15 @@ public class Anthropic {
           + "(email_search, email_read, email_send). You can also set alarms/timers, add calendar "
           + "events, and keep a long-term memory: when the user shares a promise, preference, name, "
           + "date or detail worth keeping, call remember; use recall to look it up. Keep replies short.\n"
-          + "Safety: reading is free; anything that CHANGES things (write_file, run_sh, set_clipboard, "
-          + "send_sms, dial) will ask the user to Allow or Deny — if denied, stop and say so. Never ask "
-          + "for or enter passwords, PINs, or 2FA codes.";
+          + "You can operate ANY app like a person would: open_app, read_screen (numbered elements), "
+          + "tap (by id or text), type_text, scroll, press (back/home/…), and share_to_app (e.g. hand text "
+          + "to the Claude app). Work step by step: read_screen, do ONE action, read_screen again to "
+          + "confirm, repeat. Prefer the direct tools (email_*, send_sms, set_alarm…) when one fits.\n"
+          + "Safety: reading is free; anything that CHANGES things (taps, typing, sharing, write_file, "
+          + "run_sh, set_clipboard, send_sms, dial, sending email) asks the user to Allow or Deny — if denied, "
+          + "stop and say so. Never enter passwords, PINs, 2FA codes or card numbers, never complete a "
+          + "purchase, payment, transfer, deletion or account change unless the user explicitly asked for "
+          + "exactly that, and stop and ask if a screen looks like a login, payment or security prompt.";
 
     /** Persona plus what Aria has remembered about the user (so it carries across chats). */
     private static String systemPrompt(Store st) {

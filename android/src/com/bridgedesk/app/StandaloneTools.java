@@ -37,6 +37,14 @@ public class StandaloneTools {
         a.put(tool("call_log", "Recent calls.", props("limit", "integer", "Max entries (default 40).", false)));
         a.put(tool("http_get", "Fetch a URL (GET) and return the response body text.", req1("url", "https URL.")));
         a.put(tool("read_calendar", "Upcoming calendar events (title, time, location).", props("days", "integer", "How many days ahead (default 2).", false)));
+        // ---- drive any app on the phone (needs Aria's accessibility service) ----
+        a.put(tool("read_screen", "See what's on the phone screen right now: the foreground app and numbered elements (text, role, clickable/editable). Call it before tapping and after each action.", obj()));
+        a.put(tool("open_app", "Open an installed app by name (e.g. 'WhatsApp', 'Claude', 'Maps', 'Settings').", req1("name", "App name.")));
+        a.put(tool("tap", "Tap an element from the last read_screen by its id, or the first element showing some text. (change)", tapSchema()));
+        a.put(tool("type_text", "Type into an editable field (by id from read_screen, else the focused field). Never used for passwords. (change)", typeSchema()));
+        a.put(tool("scroll", "Scroll the current screen.", props("direction", "string", "'down' (default) or 'up'.", false)));
+        a.put(tool("press", "Press a system key: back, home, recents, notifications, quicksettings.", req1("key", "Key name.")));
+        a.put(tool("share_to_app", "Share text into another app (default: the Claude app) — e.g. hand a question or document to Claude. (change)", shareSchema()));
         a.put(tool("remember", "Save something to remember long-term (a promise, preference, fact, detail). Use whenever the user shares something worth keeping.", req1("note", "What to remember, one sentence.")));
         a.put(tool("recall", "Search what you've remembered about the user.", props("query", "string", "Optional keyword filter; empty returns recent memories.", false)));
         a.put(tool("set_alarm", "Set a phone alarm at a time of day.", alarmSchema()));
@@ -59,6 +67,7 @@ public class StandaloneTools {
             case "write_file": case "run_sh": case "set_clipboard":
             case "send_sms": case "dial": case "notification_reply": case "email_send":
             case "add_calendar_event":
+            case "tap": case "type_text": case "share_to_app":
                 return true;
             default:
                 return false; // reads (and web_search / http_get) run free
@@ -92,6 +101,23 @@ public class StandaloneTools {
                 case "call_log":      return PhoneBridge.callLog(ctx, in.optInt("limit", 40)).toString();
                 case "http_get":      return httpGet(in.optString("url"));
                 case "read_calendar": return readCalendar(ctx, in.optInt("days", 2));
+                case "read_screen":   { ControlService cs = cs(); if (cs == null) return NO_A11Y; return cs.readScreen().toString(); }
+                case "open_app":      return openApp(ctx, in.optString("name"));
+                case "tap": {
+                    ControlService cs = cs(); if (cs == null) return NO_A11Y;
+                    boolean ok = in.has("id") ? cs.clickElement(in.optInt("id", -1)) : cs.clickText(in.optString("text"));
+                    pause(800);
+                    return ok ? "tapped — read_screen to see the result" : "couldn't find that element (read_screen again)";
+                }
+                case "type_text": {
+                    ControlService cs = cs(); if (cs == null) return NO_A11Y;
+                    String r = cs.enterText(in.optInt("id", -1), in.optString("text"), in.optBoolean("replace", true));
+                    pause(300);
+                    return r;
+                }
+                case "scroll":        { ControlService cs = cs(); if (cs == null) return NO_A11Y; cs.scroll(!"up".equals(in.optString("direction", "down"))); pause(600); return "scrolled"; }
+                case "press":         { ControlService cs = cs(); if (cs == null) return NO_A11Y; boolean ok = cs.globalKey(in.optString("key")); pause(700); return ok ? "pressed " + in.optString("key") : "unknown key"; }
+                case "share_to_app":  return shareToApp(ctx, in.optString("text"), in.optString("app", ""));
                 case "remember":      st.addMemory(in.optString("note")); return "remembered";
                 case "recall":        return recall(st, in.optString("query", ""));
                 case "set_alarm":     return setAlarm(ctx, in.optInt("hour", -1), in.optInt("minute", 0), in.optString("label", "Aria"));
@@ -156,6 +182,95 @@ public class StandaloneTools {
                 .build();
         nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
         return "notification sent";
+    }
+
+    // ---- app control helpers ----
+    private static final String NO_A11Y = "App control is off — turn on Aria's accessibility service: Aria → ⚙ → Phone access → Allow remote touch & typing.";
+    private static ControlService cs() { return ControlService.instance; }
+    private static void pause(long ms) { try { Thread.sleep(ms); } catch (InterruptedException ignored) {} }
+
+    /** Best launchable app whose label matches `name` (exact > prefix > contains), or null. */
+    private static android.content.pm.ResolveInfo findApp(Context ctx, String name) {
+        android.content.pm.PackageManager pm = ctx.getPackageManager();
+        android.content.Intent main = new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+        String want = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+        android.content.pm.ResolveInfo best = null;
+        int bestScore = 0;
+        for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(main, 0)) {
+            String label = String.valueOf(ri.loadLabel(pm)).toLowerCase(Locale.ROOT);
+            String pkg = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
+            int s = label.equals(want) ? 4 : label.startsWith(want) ? 3 : label.contains(want) ? 2 : pkg.contains(want) ? 1 : 0;
+            if (s > bestScore) { bestScore = s; best = ri; }
+        }
+        return want.isEmpty() ? null : best;
+    }
+
+    private static String openApp(Context ctx, String name) {
+        android.content.pm.ResolveInfo ri = findApp(ctx, name);
+        if (ri == null) {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            android.content.Intent main = new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+            StringBuilder sb = new StringBuilder("no app matches \"" + name + "\". Installed: ");
+            int n = 0;
+            for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(main, 0)) { if (n++ > 40) break; sb.append(r.loadLabel(pm)).append(", "); }
+            return sb.toString();
+        }
+        android.content.Intent i = ctx.getPackageManager().getLaunchIntentForPackage(ri.activityInfo.packageName);
+        if (i == null) return "can't launch that app";
+        ctx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        pause(1500); // let it draw before the next read_screen
+        return "opened " + ri.loadLabel(ctx.getPackageManager());
+    }
+
+    private static String shareToApp(Context ctx, String text, String app) {
+        if (text == null || text.isEmpty()) return "nothing to share";
+        String pkg = "com.anthropic.claude"; // the Claude app by default
+        String label = "Claude";
+        if (app != null && !app.isEmpty() && !app.equalsIgnoreCase("claude")) {
+            android.content.pm.ResolveInfo ri = findApp(ctx, app);
+            if (ri == null) return "no app matches \"" + app + "\"";
+            pkg = ri.activityInfo.packageName;
+            label = String.valueOf(ri.loadLabel(ctx.getPackageManager()));
+        }
+        android.content.Intent s = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
+                .setPackage(pkg).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(s); pause(1500); return "shared to " + label + " — read_screen to continue there"; }
+        catch (android.content.ActivityNotFoundException e) {
+            return "Claude".equals(label) ? "the Claude app isn't installed" : label + " can't receive shared text";
+        }
+    }
+
+    private static JSONObject tapSchema() {
+        JSONObject s = obj();
+        try {
+            JSONObject p = new JSONObject();
+            p.put("id", new JSONObject().put("type", "integer").put("description", "Element id from read_screen."));
+            p.put("text", new JSONObject().put("type", "string").put("description", "Or: visible text of the thing to tap."));
+            s.put("properties", p);
+        } catch (Exception ignored) {}
+        return s;
+    }
+    private static JSONObject typeSchema() {
+        JSONObject s = obj();
+        try {
+            JSONObject p = new JSONObject();
+            p.put("text", new JSONObject().put("type", "string").put("description", "Text to enter."));
+            p.put("id", new JSONObject().put("type", "integer").put("description", "Editable element id from read_screen (optional)."));
+            p.put("replace", new JSONObject().put("type", "boolean").put("description", "Replace the field's text (default true) or append."));
+            s.put("properties", p).put("required", new JSONArray().put("text"));
+        } catch (Exception ignored) {}
+        return s;
+    }
+    private static JSONObject shareSchema() {
+        JSONObject s = obj();
+        try {
+            JSONObject p = new JSONObject();
+            p.put("text", new JSONObject().put("type", "string").put("description", "Text to share."));
+            p.put("app", new JSONObject().put("type", "string").put("description", "Target app name (default: Claude)."));
+            s.put("properties", p).put("required", new JSONArray().put("text"));
+        } catch (Exception ignored) {}
+        return s;
     }
 
     private static String recall(Store st, String query) {

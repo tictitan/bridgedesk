@@ -103,6 +103,19 @@ public class Store {
     }
     public void rotateWatchToken() { sp.edit().remove("watchToken").apply(); }
 
+    /** Per-install secret carried by Aria's own shortcuts/tile, so other apps can't trigger them. */
+    public String shortcutSecret() {
+        String s = sp.getString("scSecret", "");
+        if (s.isEmpty()) {
+            byte[] b = new byte[12]; new SecureRandom().nextBytes(b);
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format("%02x", x));
+            s = sb.toString();
+            sp.edit().putString("scSecret", s).apply();
+        }
+        return s;
+    }
+
     public boolean listenConsent() { return sp.getBoolean("listenConsent", false); }
     public void setListenConsent(boolean v) { sp.edit().putBoolean("listenConsent", v).apply(); }
 

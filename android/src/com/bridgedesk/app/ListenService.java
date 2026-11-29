@@ -59,6 +59,7 @@ public class ListenService extends Service implements RecognitionListener {
         if (Build.VERSION.SDK_INT >= 30) startForeground(NOTE_ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
         else startForeground(NOTE_ID, note());
         running = true;
+        ListenTileService.ping(this);
         lastFlush = System.currentTimeMillis();
         main.post(this::startRecognizer);
         main.postDelayed(tick, 60_000);
@@ -71,6 +72,7 @@ public class ListenService extends Service implements RecognitionListener {
 
     @Override public void onDestroy() {
         running = false;
+        ListenTileService.ping(this);
         stopping = true;
         main.removeCallbacksAndMessages(null);
         try { if (sr != null) { sr.cancel(); sr.destroy(); } } catch (Exception ignored) {}
