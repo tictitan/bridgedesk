@@ -9,6 +9,7 @@ import org.json.JSONObject;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
+import java.util.Locale;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
@@ -36,6 +37,11 @@ public class StandaloneTools {
         a.put(tool("call_log", "Recent calls.", props("limit", "integer", "Max entries (default 40).", false)));
         a.put(tool("http_get", "Fetch a URL (GET) and return the response body text.", req1("url", "https URL.")));
         a.put(tool("read_calendar", "Upcoming calendar events (title, time, location).", props("days", "integer", "How many days ahead (default 2).", false)));
+        a.put(tool("remember", "Save something to remember long-term (a promise, preference, fact, detail). Use whenever the user shares something worth keeping.", req1("note", "What to remember, one sentence.")));
+        a.put(tool("recall", "Search what you've remembered about the user.", props("query", "string", "Optional keyword filter; empty returns recent memories.", false)));
+        a.put(tool("set_alarm", "Set a phone alarm at a time of day.", alarmSchema()));
+        a.put(tool("set_timer", "Start a countdown timer on the phone.", props("seconds", "integer", "Duration in seconds.", true)));
+        a.put(tool("add_calendar_event", "Add an event to the phone calendar (opens the calendar prefilled to confirm). (change)", calEventSchema()));
         a.put(tool("notify_me", "Send the user a phone notification (e.g. a daily brief or reminder).", req2("title", "Short title.", "text", "Body text.")));
         a.put(tool("notification_reply", "Reply to a messaging notification inline (e.g. WhatsApp/SMS/chat), using its own Reply action. (change)", req2("key", "Notification key from list_notifications.", "text", "The reply to send.")));
         a.put(tool("email_search", "Search the user's Gmail (needs Gmail connected). Query uses Gmail search syntax, e.g. 'is:unread', 'from:bank subject:invoice'. Returns id, from, subject, date, snippet.", props("query", "string", "Gmail search query (empty = recent inbox).", false)));
@@ -52,6 +58,7 @@ public class StandaloneTools {
         switch (name) {
             case "write_file": case "run_sh": case "set_clipboard":
             case "send_sms": case "dial": case "notification_reply": case "email_send":
+            case "add_calendar_event":
                 return true;
             default:
                 return false; // reads (and web_search / http_get) run free
@@ -85,6 +92,11 @@ public class StandaloneTools {
                 case "call_log":      return PhoneBridge.callLog(ctx, in.optInt("limit", 40)).toString();
                 case "http_get":      return httpGet(in.optString("url"));
                 case "read_calendar": return readCalendar(ctx, in.optInt("days", 2));
+                case "remember":      st.addMemory(in.optString("note")); return "remembered";
+                case "recall":        return recall(st, in.optString("query", ""));
+                case "set_alarm":     return setAlarm(ctx, in.optInt("hour", -1), in.optInt("minute", 0), in.optString("label", "Aria"));
+                case "set_timer":     return setTimer(ctx, in.optInt("seconds", 0), in.optString("label", "Aria"));
+                case "add_calendar_event": return addEvent(ctx, in);
                 case "notify_me":     return notifyMe(ctx, in.optString("title", "Aria"), in.optString("text"));
                 case "notification_reply":
                     if (NotificationService.instance == null) return "notification access not granted on the phone";
@@ -144,6 +156,80 @@ public class StandaloneTools {
                 .build();
         nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
         return "notification sent";
+    }
+
+    private static String recall(Store st, String query) {
+        String all = st.memoriesText(200);
+        if (all.isEmpty()) return "(nothing remembered yet)";
+        if (query == null || query.trim().isEmpty()) return st.memoriesText(40);
+        StringBuilder sb = new StringBuilder();
+        for (String line : all.split("\n")) if (line.toLowerCase(Locale.US).contains(query.toLowerCase(Locale.US))) sb.append(line).append("\n");
+        return sb.length() == 0 ? "(no memory matches \"" + query + "\")" : sb.toString();
+    }
+
+    private static String setAlarm(Context ctx, int hour, int minute, String label) {
+        if (hour < 0 || hour > 23) return "need a valid hour (0-23)";
+        android.content.Intent i = new android.content.Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+                .putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
+                .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
+                .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label)
+                .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(i); return String.format(Locale.US, "alarm set for %02d:%02d", hour, minute); }
+        catch (Exception e) { return "no clock app could set the alarm"; }
+    }
+
+    private static String setTimer(Context ctx, int seconds, String label) {
+        if (seconds <= 0) return "need a positive number of seconds";
+        android.content.Intent i = new android.content.Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+                .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, seconds)
+                .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label)
+                .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(i); return "timer started for " + seconds + "s"; }
+        catch (Exception e) { return "no clock app could start the timer"; }
+    }
+
+    private static String addEvent(Context ctx, JSONObject in) {
+        try {
+            long start = in.optLong("startEpochMs", 0);
+            if (start <= 0) return "need startEpochMs (event start time in ms since epoch)";
+            int mins = in.optInt("durationMin", 60);
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_INSERT)
+                    .setData(android.provider.CalendarContract.Events.CONTENT_URI)
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, start + mins * 60000L)
+                    .putExtra(android.provider.CalendarContract.Events.TITLE, in.optString("title", "Event"))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            String loc = in.optString("location", "");
+            if (!loc.isEmpty()) i.putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, loc);
+            ctx.startActivity(i);
+            return "opened the calendar with the event prefilled — confirm there to save it";
+        } catch (Exception e) { return "couldn't open the calendar: " + e.getMessage(); }
+    }
+
+    private static JSONObject alarmSchema() {
+        JSONObject s = obj();
+        try {
+            JSONObject p = new JSONObject();
+            p.put("hour", new JSONObject().put("type", "integer").put("description", "Hour 0-23 (24h)."));
+            p.put("minute", new JSONObject().put("type", "integer").put("description", "Minute 0-59."));
+            p.put("label", new JSONObject().put("type", "string").put("description", "Optional label."));
+            s.put("properties", p).put("required", new JSONArray().put("hour").put("minute"));
+        } catch (Exception ignored) {}
+        return s;
+    }
+    private static JSONObject calEventSchema() {
+        JSONObject s = obj();
+        try {
+            JSONObject p = new JSONObject();
+            p.put("title", new JSONObject().put("type", "string").put("description", "Event title."));
+            p.put("startEpochMs", new JSONObject().put("type", "integer").put("description", "Start time, ms since epoch."));
+            p.put("durationMin", new JSONObject().put("type", "integer").put("description", "Length in minutes (default 60)."));
+            p.put("location", new JSONObject().put("type", "string").put("description", "Optional location."));
+            s.put("properties", p).put("required", new JSONArray().put("title").put("startEpochMs"));
+        } catch (Exception ignored) {}
+        return s;
     }
 
     // ---- Gmail (Standalone, on-device) ----

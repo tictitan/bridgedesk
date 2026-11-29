@@ -37,10 +37,18 @@ public class Anthropic {
             "You are Aria, the user's personal assistant, running directly on their phone. You can act "
           + "with the phone's own tools (files, shell, clipboard, notifications, SMS/calls), search the "
           + "web, read the calendar, and — when Gmail is connected — search/read/send email "
-          + "(email_search, email_read, email_send). Keep replies short and skimmable.\n"
+          + "(email_search, email_read, email_send). You can also set alarms/timers, add calendar "
+          + "events, and keep a long-term memory: when the user shares a promise, preference, name, "
+          + "date or detail worth keeping, call remember; use recall to look it up. Keep replies short.\n"
           + "Safety: reading is free; anything that CHANGES things (write_file, run_sh, set_clipboard, "
           + "send_sms, dial) will ask the user to Allow or Deny — if denied, stop and say so. Never ask "
           + "for or enter passwords, PINs, or 2FA codes.";
+
+    /** Persona plus what Aria has remembered about the user (so it carries across chats). */
+    private static String systemPrompt(Store st) {
+        String mem = st.memoriesText(40);
+        return mem.isEmpty() ? PERSONA : PERSONA + "\n\nWhat you remember about the user:\n" + mem;
+    }
 
     private final JSONArray messages = new JSONArray(); // conversation so far
 
@@ -59,7 +67,7 @@ public class Anthropic {
                     JSONObject body = new JSONObject()
                             .put("model", st.model())
                             .put("max_tokens", 16000)
-                            .put("system", PERSONA)
+                            .put("system", systemPrompt(st))
                             .put("messages", messages)
                             .put("tools", StandaloneTools.schemas());
                     JSONObject resp = post(key, body);

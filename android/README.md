@@ -49,6 +49,11 @@ set (`StandaloneTools.java`): device info, files (read/list/write), shell, clipb
 SMS/calls (read + send/dial), HTTP fetch, and **web search** (Anthropic's server-side tool). It
 reuses the same activity lines and Allow/Deny approval cards as Connected mode.
 
+**Memory + phone actions.** Aria keeps a long-term **memory** on the phone (`remember` / `recall`
+tools; recent memories are fed into its system prompt, so it carries promises, names and
+preferences across chats). It can also **set alarms/timers** (`set_alarm` / `set_timer`) and **add
+calendar events** (`add_calendar_event`, opens the calendar prefilled to confirm).
+
 **On-device email (Gmail).** Connect Gmail in ⚙ → Assistant → *Gmail* (loopback+PKCE with Gmail
 scopes, using your Google OAuth client; refresh token stored on the phone). Standalone then gets
 `email_search` (Gmail search syntax — "is:unread", "from:bank"), `email_read`, and `email_send`
