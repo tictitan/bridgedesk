@@ -31,6 +31,9 @@
     <uses-permission android:name="android.permission.READ_CONTACTS"/>
     <uses-permission android:name="android.permission.READ_CALENDAR"/>
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
+    <!-- Listening mode (only while the user has it switched on; always shows a notification) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-feature android:name="android.hardware.telephony" android:required="false"/>
 
@@ -81,6 +84,17 @@
 
         <service android:name=".AgentService" android:exported="false"
             android:foregroundServiceType="mediaProjection|dataSync"/>
+
+        <!-- Listening mode: speech-to-text while the user has it on -> notes into Aria's memory -->
+        <service android:name=".ListenService" android:exported="false"
+            android:foregroundServiceType="microphone"/>
+
+        <!-- Watch link: the Aria watch app uses this phone's Aria over the local network -->
+        <service android:name=".WatchLinkService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local link so the user's paired Aria watch app can use the phone assistant"/>
+        </service>
 
         <!-- Floating Aria bubble (draw-over-apps overlay) -->
         <service android:name=".BubbleService" android:exported="false"

@@ -88,6 +88,24 @@ public class Store {
     }
     public void clearMemory() { sp.edit().remove("memory").apply(); }
 
+    // ---- Watch link: secret the paired watch presents to the phone's local link server ----
+    public String watchToken() {
+        String t = sp.getString("watchToken", "");
+        if (t.isEmpty()) {
+            String abc = "abcdefghijkmnpqrstuvwxyz23456789";
+            SecureRandom r = new SecureRandom();
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 24; i++) sb.append(abc.charAt(r.nextInt(abc.length())));
+            t = sb.toString();
+            sp.edit().putString("watchToken", t).apply();
+        }
+        return t;
+    }
+    public void rotateWatchToken() { sp.edit().remove("watchToken").apply(); }
+
+    public boolean listenConsent() { return sp.getBoolean("listenConsent", false); }
+    public void setListenConsent(boolean v) { sp.edit().putBoolean("listenConsent", v).apply(); }
+
     // ---- Standalone on-device assistant (direct Anthropic API) ----
     /** Store the Anthropic API key encrypted via the Android Keystore (ciphertext only). */
     public void setApiKey(String plain) {

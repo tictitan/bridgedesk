@@ -7,11 +7,13 @@ Active 2 run Tizen and can't run it.)*
 ## What it does
 
 - **Speak or type** a request — voice uses the watch's built-in speech input; a keyboard fallback is there too.
-- **Two brains**, same as the phone (pick in ⚙ → Mode):
-  - **PC** (Connected): relays to your BridgeDesk hub's full Aria — every helper, email, fleet. Anything
-    that changes something comes back to the watch as **Allow / Deny** buttons.
-  - **Watch** (Standalone): calls Claude directly with the watch's own API key — web search + long-term memory.
-  - **Auto** (default): uses the PC when a hub is paired, otherwise the watch.
+- **Three brains** (pick in ⚙ → Mode):
+  - **Phone**: uses your phone's Aria over Wi-Fi via the phone app's *Watch link* — its tools, memory,
+    Gmail, texts — no PC needed. Changes ask **Allow / Deny** on the watch.
+  - **PC** (Connected): relays to your BridgeDesk hub's full Aria — every helper, email, fleet; changes
+    come back to the watch as **Allow / Deny**.
+  - **Watch** (Standalone): calls Claude directly with the watch's own API key — web search + memory.
+  - **Auto** (default): phone if paired, else the PC, else the watch.
 - **☀ Brief my day** button, rotating-bezel scrolling, round-screen layout.
 - Phone-only actions (texts, calls) stay on the phone app; ask from the watch in PC mode instead.
 
@@ -21,6 +23,9 @@ The watch reuses the phone app's shared classes (`Store`, `SecureKey`, `GoogleAu
 ## Setup on the watch
 
 Open Aria → ⚙:
+- **Phone mode:** on the phone, Aria → ⚙ → *Watch link → Start → Copy*, then paste the `aria://…`
+  link on the watch. Watch and phone must be on the **same Wi-Fi** (the watch's Bluetooth-only mode
+  can't reach the phone's local link).
 - **PC mode:** paste the same `bd://host:port?key=…&fp=…` pairing link the phone uses.
 - **Watch mode:** paste an Anthropic API key (Haiku is the default-friendly choice for quick wrist answers).
 Typing long strings is easiest with Samsung's "type on phone" keyboard option.

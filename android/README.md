@@ -54,6 +54,20 @@ tools; recent memories are fed into its system prompt, so it carries promises, n
 preferences across chats). It can also **set alarms/timers** (`set_alarm` / `set_timer`) and **add
 calendar events** (`add_calendar_event`, opens the calendar prefilled to confirm).
 
+**Listening mode.** Home → *Listening mode → Start* (one-time explanation + microphone permission).
+While it's on, a permanent "🎙 Aria is listening" notification shows (with Stop). Aria runs speech-to-text
+in a loop (on-device recognition preferred) and every few minutes sends the transcript chunk to Claude,
+which may **only** `remember` notes (promises, tasks, names, dates, decisions) and `notify_me` when it can
+help — no alarms, messages or other actions from overheard speech. The audio and raw transcript are
+never stored; only the notes go to memory. It never restarts itself — only you turn it on. Recording
+other people may need their consent where you live; tell people when it's on. (`ListenService.java`)
+
+**Watch link.** ⚙ → *Watch link → Start* runs a small token-guarded HTTP server on the phone (port
+47820, local Wi-Fi only) so the **Aria watch app** can use this phone's Aria — tools, memory, Gmail —
+with no PC. Copy the `aria://…` link it shows and paste it on the watch (⚙ → Phone link). Requests
+from the watch stream back, and any change asks Allow/Deny **on the watch**. *Rotate* issues a new token
+(unpairs old watches). (`WatchLinkService.java`)
+
 **On-device email (Gmail).** Connect Gmail in ⚙ → Assistant → *Gmail* (loopback+PKCE with Gmail
 scopes, using your Google OAuth client; refresh token stored on the phone). Standalone then gets
 `email_search` (Gmail search syntax — "is:unread", "from:bank"), `email_read`, and `email_send`

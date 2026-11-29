@@ -269,6 +269,8 @@ public class MainActivity extends Activity {
             homeBody.addView(actionRow("Connect a PC (optional)", "Adds your fleet + the PC's full desktop assistant.", "Connect", v -> showSetup()));
         else
             homeBody.addView(actionRow("Paired PC", store.host(), "Change", v -> showSetup()));
+        homeBody.addView(actionRow("Listening mode", ListenService.running ? "On — saving notes to memory." : "Aria notes promises & details while on.",
+                ListenService.running ? "Stop" : "Start", v -> toggleListening()));
 
         // Today — calendar
         homeBody.addView(sectionLabel("Today"));
@@ -1133,6 +1135,36 @@ public class MainActivity extends Activity {
         if (canOverlay)
             c.addView(actionRow("Stop floating bubble", "Remove the bubble.", "Stop", v -> { BubbleService.stop(this); toast("Bubble stopped"); }));
 
+        // --- Listening mode: ambient companion, only while switched on ---
+        c.addView(sectionLabel("Listening mode"));
+        c.addView(hint("While on, Aria listens (a notification always shows), picks out promises, tasks, names and dates into its memory, and pings you when it can help. Only the notes are kept — never the recording. Uses your Anthropic key."));
+        c.addView(actionRow("Listening mode", ListenService.running ? "On — tap Stop to end." : "Off.",
+                ListenService.running ? "Stop" : "Start", v -> { toggleListening(); }));
+
+        // --- Watch link: the Aria watch app uses this phone's Aria ---
+        c.addView(sectionLabel("Watch link (Galaxy Watch)"));
+        c.addView(hint("Lets the Aria watch app use this phone's Aria — tools, memory, Gmail — over your Wi-Fi, no PC needed. Turn it on, then paste the link into the watch: ⚙ → Phone link. Watch and phone must be on the same Wi-Fi."));
+        c.addView(actionRow("Watch link", WatchLinkService.running ? "On · " + WatchLinkService.lanIp() + ":" + WatchLinkService.PORT : "Off.",
+                WatchLinkService.running ? "Stop" : "Start", v -> {
+            if (WatchLinkService.running) { WatchLinkService.stop(this); toast("Watch link stopped"); }
+            else { WatchLinkService.start(this); toast("Watch link on"); }
+            rootView.postDelayed(this::showAgentPanel, 400);
+        }));
+        if (WatchLinkService.running) {
+            final String link = WatchLinkService.pairLink(store);
+            TextView lt = hint(link);
+            lt.setTextIsSelectable(true);
+            c.addView(lt);
+            c.addView(actionRow("Copy watch link", "Paste it on the watch (Samsung 'type on phone' helps).", "Copy", v -> {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Aria watch link", link));
+                toast("Link copied");
+            }));
+            c.addView(actionRow("New watch token", "Unpairs any watch using the old link.", "Rotate", v -> {
+                store.rotateWatchToken(); toast("New link created"); showAgentPanel();
+            }));
+        }
+
         // --- Google sign-in (needed when the hub requires it, e.g. over the internet) ---
         c.addView(sectionLabel("Google account"));
         c.addView(hint("If the hub requires Google sign-in, connect the account that's allowed on the PC. "
@@ -1372,6 +1404,42 @@ public class MainActivity extends Activity {
             toast(PhoneBridge.allGranted(this) ? "Calls & SMS ready" : "Some permissions were denied — if Android blocks them, open App info → ⋮ → Allow restricted settings");
             showAgentPanel();
         }
+        if (req == 12) {
+            if (checkSelfPermission("android.permission.RECORD_AUDIO") == android.content.pm.PackageManager.PERMISSION_GRANTED) startListening();
+            else toast("Microphone permission is needed for listening mode");
+        }
+    }
+
+    /** Start/stop listening mode; the first time, explain what it does and what to keep in mind. */
+    private void toggleListening() {
+        if (ListenService.running) {
+            ListenService.stop(this);
+            toast("Listening stopped — notes are in Aria's memory");
+            rootView.postDelayed(() -> { if (homeView != null && homeView.getVisibility() == View.VISIBLE) refreshHome(); }, 400);
+            return;
+        }
+        if (store.listenConsent()) { startListening(); return; }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Listening mode")
+                .setMessage("While it's on, Aria transcribes what it hears and saves the important parts — promises, tasks, names, dates — to its memory, and notifies you when it can help.\n\n"
+                        + "• A notification always shows while it's listening; tap Stop to end.\n"
+                        + "• Only the extracted notes are kept, never the audio or full transcript.\n"
+                        + "• Transcript chunks are sent to Claude (your API key) to extract notes.\n"
+                        + "• Recording other people may require their consent where you live — please tell people when Aria is listening.")
+                .setPositiveButton("I understand — start", (d, w) -> { store.setListenConsent(true); startListening(); })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void startListening() {
+        if (checkSelfPermission("android.permission.RECORD_AUDIO") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 12);
+            return;
+        }
+        if (!store.hasApiKey()) toast("Tip: add your Anthropic key in ⚙ → Assistant so Aria can turn what it hears into notes");
+        ListenService.start(this);
+        toast("Aria is listening — Stop is in the notification");
+        rootView.postDelayed(() -> { if (homeView != null && homeView.getVisibility() == View.VISIBLE) refreshHome(); }, 400);
     }
 
     // Opening BridgeDesk is a natural moment to sync: Android only lets the focused app read the clipboard.
