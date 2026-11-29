@@ -77,12 +77,55 @@ public class MainActivity extends Activity {
         requestRuntimePerms();
         if (handlePairLink(getIntent())) return;         // scanned QR → connect straight away
         showDashboard();   // Aria works on this phone on its own; pairing a PC is optional
+        publishShortcuts();
+        handleShortcut(getIntent());
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         if (handlePairLink(intent)) toast("Connected to " + store.host());
+        else handleShortcut(intent);
+    }
+
+    public static final String ACTION_START_LISTEN = "com.bridgedesk.app.START_LISTEN";
+
+    /** Long-press the app icon → Live listening / Ask Aria / Brief my day (signed with our secret). */
+    private void publishShortcuts() {
+        if (Build.VERSION.SDK_INT < 25) return;
+        try {
+            android.content.pm.ShortcutManager sm = getSystemService(android.content.pm.ShortcutManager.class);
+            if (sm == null) return;
+            android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_fg);
+            java.util.List<android.content.pm.ShortcutInfo> list = new java.util.ArrayList<>();
+            list.add(new android.content.pm.ShortcutInfo.Builder(this, "listen").setShortLabel("Live listening")
+                    .setLongLabel("Start / stop live listening").setIcon(ic)
+                    .setIntent(ShortcutActivity.shortcut(this, ShortcutActivity.TOGGLE_LISTEN)).build());
+            list.add(new android.content.pm.ShortcutInfo.Builder(this, "ask").setShortLabel("Ask Aria")
+                    .setIcon(ic).setIntent(ShortcutActivity.shortcut(this, ShortcutActivity.ASK)).build());
+            list.add(new android.content.pm.ShortcutInfo.Builder(this, "brief").setShortLabel("Brief my day")
+                    .setIcon(ic).setIntent(ShortcutActivity.shortcut(this, ShortcutActivity.BRIEF)).build());
+            sm.setDynamicShortcuts(list);
+        } catch (Exception ignored) {}
+    }
+
+    /** Act on an intent from one of Aria's shortcuts (secret-checked where it starts something). */
+    private void handleShortcut(Intent in) {
+        if (in == null || in.getAction() == null) return;
+        boolean trusted = store.shortcutSecret().equals(in.getStringExtra(ShortcutActivity.EXTRA_KEY));
+        switch (in.getAction()) {
+            case ACTION_START_LISTEN:
+                if (trusted && !ListenService.running) toggleListening();
+                break;
+            case ShortcutActivity.ASK:
+                selectTab(1);
+                if (chatInput != null) chatInput.requestFocus();
+                break;
+            case ShortcutActivity.BRIEF:
+                if (trusted) sendToAria("Organize my day: check my calendar (read_calendar) and current notifications, then give me a short prioritized plan and send it to me with notify_me.");
+                break;
+        }
+        in.setAction(null); // don't re-run on rotation
     }
 
     /** Parse a bd://host:port?key=..&fp=.. pairing link from a scanned QR and connect. */

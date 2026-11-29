@@ -107,6 +107,26 @@ your **calendar** (`read_calendar`) and current notifications, build a short pri
 push it to you as a phone notification (`notify_me`). Grant Calendar access when prompted.
 *(Automatic scheduled check-ins — a morning brief that fires on its own — are the next step.)*
 
+### Operate any app (and hand off to the Claude app)
+
+With **⚙ → Phone access → Allow remote touch & typing** on (the `ControlService` accessibility
+service), Aria can drive any app step by step: `open_app` (by name), `read_screen` (a numbered list
+of the visible buttons/text/fields of the app in front — Aria's own bubble is skipped), `tap`
+(by element id or visible text), `type_text`, `scroll`, and `press` (back/home/recents/
+notifications/quick settings/lock). It re-reads the screen after every action. `share_to_app`
+sends text to another app — by default the **Claude app** (`com.anthropic.claude`) — so you can
+hand a draft or question over. Taps, typing and sharing ask Allow/Deny (unless Auto-approve is on);
+Aria refuses password fields and stops at logins, payments, 2FA and security prompts. Use it from
+the **bubble** so the approval card shows on top of the app being controlled.
+
+### Live listening shortcuts
+
+Start/stop listening mode in one tap: long-press the Aria icon → **Live listening** (also
+**Ask Aria** and **Brief my day**), or add the **Aria listen** tile to Quick Settings (it shows
+on while listening). Shortcuts carry a per-install secret so other apps can't switch the mic on;
+the first use still walks you through consent and microphone permission, and the listening
+notification with its **Stop** button is always shown.
+
 ### Per-action approvals
 
 By default, when the PC's Aria wants to make a **change** (run a command, send an email, control a

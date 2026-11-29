@@ -95,6 +95,119 @@ public class ControlService extends AccessibilityService {
         return null;
     }
 
+    // ================= app control for Aria herself =================
+    // Elements from the last read_screen, so the agent can act on them by number.
+    private final java.util.List<AccessibilityNodeInfo> lastNodes = new java.util.ArrayList<>();
+
+    /** Root of the app the user is looking at — skipping Aria's own bubble/overlay windows. */
+    private AccessibilityNodeInfo appRoot() {
+        try {
+            for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r != null && r.getPackageName() != null && !getPackageName().contentEquals(r.getPackageName())) return r;
+            }
+        } catch (Exception ignored) {}
+        return getRootInActiveWindow();
+    }
+
+    /** What's on screen: numbered visible elements with text, role and flags. Password text is hidden. */
+    public org.json.JSONObject readScreen() throws Exception {
+        org.json.JSONObject out = new org.json.JSONObject();
+        org.json.JSONArray els = new org.json.JSONArray();
+        lastNodes.clear();
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return out.put("error", "no screen available (is the phone unlocked?)");
+        out.put("app", String.valueOf(root.getPackageName()));
+        java.util.ArrayDeque<AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty() && els.length() < 120) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            if (!n.isVisibleToUser()) continue;
+            CharSequence t = n.getText(), d = n.getContentDescription();
+            String label = t != null && t.length() > 0 ? t.toString() : (d != null ? d.toString() : "");
+            boolean useful = !label.isEmpty() || n.isClickable() || n.isEditable() || n.isScrollable();
+            if (!useful) continue;
+            android.graphics.Rect b = new android.graphics.Rect();
+            n.getBoundsInScreen(b);
+            org.json.JSONObject e = new org.json.JSONObject();
+            e.put("id", lastNodes.size());
+            if (n.isPassword()) label = "•••• (password field)";
+            if (label.length() > 80) label = label.substring(0, 80) + "…";
+            if (!label.isEmpty()) e.put("text", label);
+            String cls = n.getClassName() == null ? "" : n.getClassName().toString();
+            e.put("role", cls.substring(cls.lastIndexOf('.') + 1));
+            if (n.isClickable()) e.put("click", true);
+            if (n.isEditable()) e.put("edit", true);
+            if (n.isScrollable()) e.put("scroll", true);
+            if (n.isCheckable()) e.put("checked", n.isChecked());
+            e.put("x", b.centerX()).put("y", b.centerY());
+            lastNodes.add(n);
+            els.put(e);
+        }
+        return out.put("elements", els);
+    }
+
+    /** Tap element #id from the last read_screen (its clickable ancestor, else its center). */
+    public boolean clickElement(int id) {
+        if (id < 0 || id >= lastNodes.size()) return false;
+        AccessibilityNodeInfo n = lastNodes.get(id);
+        for (AccessibilityNodeInfo t = n; t != null; t = t.getParent())
+            if (t.isClickable() && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        android.graphics.Rect b = new android.graphics.Rect();
+        n.getBoundsInScreen(b);
+        tap(b.centerX(), b.centerY());
+        return true;
+    }
+
+    /** Tap the first visible element whose text/description contains `text`. */
+    public boolean clickText(String text) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null || text == null || text.isEmpty()) return false;
+        java.util.List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(text);
+        if (nodes == null) return false;
+        for (AccessibilityNodeInfo n : nodes) {
+            if (!n.isVisibleToUser()) continue;
+            for (AccessibilityNodeInfo t = n; t != null; t = t.getParent())
+                if (t.isClickable() && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        }
+        return false;
+    }
+
+    /** Put text into element #id (or the focused field). Refuses password fields. Returns a status. */
+    public String enterText(int id, String text, boolean replace) {
+        AccessibilityNodeInfo n = id >= 0 && id < lastNodes.size() ? lastNodes.get(id) : null;
+        if (n == null) { AccessibilityNodeInfo r = appRoot(); n = r == null ? null : r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT); }
+        if (n == null || !n.isEditable()) return "no editable field (tap the field first, or pass its id)";
+        if (n.isPassword()) return "refused: that's a password field — Aria never types passwords";
+        n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        CharSequence cur = n.getText();
+        String value = replace || cur == null ? text : cur + text;
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+        return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) ? "typed" : "the field didn't accept text";
+    }
+
+    /** Scroll the main scrollable area forward (down) or backward (up), falling back to a swipe. */
+    public boolean scroll(boolean down) {
+        AccessibilityNodeInfo root = appRoot();
+        java.util.ArrayDeque<AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+        if (root != null) q.add(root);
+        while (!q.isEmpty()) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            if (n.isScrollable() && n.isVisibleToUser())
+                return n.performAction(down ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        float cx = m.widthPixels / 2f, y1 = m.heightPixels * 0.7f, y2 = m.heightPixels * 0.3f;
+        if (down) swipe(cx, y1, cx, y2, 300); else swipe(cx, y2, cx, y1, 300);
+        return true;
+    }
+
     /** Map named keys to global navigation actions available to an accessibility service. */
     public boolean globalKey(String key) {
         int action;

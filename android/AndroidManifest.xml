@@ -40,6 +40,17 @@
     <queries>
         <package android:name="com.whatsapp"/>
         <package android:name="com.whatsapp.w4b"/>
+        <package android:name="com.anthropic.claude"/>
+        <!-- open_app: see every launchable app (Android 11+ package visibility) -->
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+        <!-- share_to_app: apps that accept shared text -->
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
     </queries>
 
     <application
@@ -84,6 +95,20 @@
 
         <service android:name=".AgentService" android:exported="false"
             android:foregroundServiceType="mediaProjection|dataSync"/>
+
+        <!-- Shortcut/tile trampoline (starting listening requires the per-install secret) -->
+        <activity android:name=".ShortcutActivity" android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity=""/>
+
+        <!-- Quick Settings tile: one tap to start/stop live listening -->
+        <service android:name=".ListenTileService" android:exported="true"
+            android:label="Aria listen" android:icon="@drawable/ic_fg"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
 
         <!-- Listening mode: speech-to-text while the user has it on -> notes into Aria's memory -->
         <service android:name=".ListenService" android:exported="false"
