@@ -54,6 +54,15 @@ public class Store {
         sp.edit().remove("gRefresh").remove("gIdToken").remove("gIdExp").remove("gEmail").apply();
     }
 
+    // ---- Gmail connection for Standalone (on-device email search/read/send) ----
+    public String gmailRefresh() { return sp.getString("gmRefresh", ""); }
+    public boolean hasGmail() { return !gmailRefresh().isEmpty(); }
+    public void setGmailRefresh(String r) { sp.edit().putString("gmRefresh", r == null ? "" : r).apply(); }
+    public String gmailAccess() { return sp.getString("gmAccess", ""); }
+    public long gmailAccessExp() { return sp.getLong("gmAccessExp", 0); }
+    public void setGmailAccess(String tok, long expMs) { sp.edit().putString("gmAccess", tok == null ? "" : tok).putLong("gmAccessExp", expMs).apply(); }
+    public void clearGmail() { sp.edit().remove("gmRefresh").remove("gmAccess").remove("gmAccessExp").apply(); }
+
     // ---- Standalone on-device assistant (direct Anthropic API) ----
     /** Store the Anthropic API key encrypted via the Android Keystore (ciphertext only). */
     public void setApiKey(String plain) {
