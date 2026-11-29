@@ -60,6 +60,7 @@
         android:theme="@android:style/Theme.DeviceDefault.DayNight"
         android:usesCleartextTraffic="true"
         android:allowBackup="true"
+        android:extractNativeLibs="true"
         android:networkSecurityConfig="@xml/network_security_config">
 
         <activity android:name=".MainActivity" android:exported="true"
@@ -95,6 +96,10 @@
 
         <service android:name=".AgentService" android:exported="false"
             android:foregroundServiceType="mediaProjection|dataSync"/>
+
+        <!-- Offline brain: downloads the on-device model the user picks (resumable, SHA-256 checked) -->
+        <service android:name=".ModelDownloadService" android:exported="false"
+            android:foregroundServiceType="dataSync"/>
 
         <!-- Shortcut/tile trampoline (starting listening requires the per-install secret) -->
         <activity android:name=".ShortcutActivity" android:exported="true"

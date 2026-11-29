@@ -81,10 +81,11 @@ public class BubbleService extends Service {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         b.setGravity(Gravity.CENTER);
         int sz = dp(52);
-        GradientDrawable bg = new GradientDrawable();
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF22D3EE, 0xFF8B5CF6, 0xFFF472B6});
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xFF2D6FD6);
+        bg.setStroke(dp(2), 0x66FFFFFF);
         b.setBackground(bg);
+        b.setElevation(dp(8));
         bubble = b;
 
         bubbleLp = new WindowManager.LayoutParams(sz, sz, overlayType(),
@@ -127,15 +128,18 @@ public class BubbleService extends Service {
     private void buildPanel() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xF20D1117);
+        GradientDrawable pbg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xF204060D, 0xF20A1024, 0xF2140B2E});
+        pbg.setCornerRadius(dp(22)); pbg.setStroke(dp(1), Ui.EDGE);
+        root.setBackground(pbg);
         root.setPadding(dp(10), dp(10), dp(10), dp(10));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("Aria");
-        title.setTextColor(0xFFE6EDF3); title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setText("ARIA");
+        title.setTextColor(Ui.TEXT); title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setTypeface(Ui.light()); title.setLetterSpacing(0.3f); Ui.gradientText(title);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(title);
         bar.addView(mini("Brief my day", v -> ask(
@@ -149,8 +153,8 @@ public class BubbleService extends Service {
         log = new LinearLayout(this); log.setOrientation(LinearLayout.VERTICAL);
         logScroll.addView(log);
         root.addView(logScroll);
-        if (!store.hasApiKey())
-            note("Set your Anthropic API key in the Aria app (⚙ → Assistant) to use the bubble on-device.");
+        if (!store.canThink())
+            note("Set up a brain in Aria → ⚙ → Assistant (Anthropic key or offline model) to use the bubble.");
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -158,8 +162,8 @@ public class BubbleService extends Service {
         input = new EditText(this);
         input.setHint("Ask Aria…");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setTextColor(0xFFE6EDF3); input.setHintTextColor(0xFF6B7684);
-        input.setBackgroundColor(0xFF161B22); input.setPadding(dp(10), dp(8), dp(10), dp(8));
+        input.setTextColor(Ui.TEXT); input.setHintTextColor(Ui.DIM);
+        input.setBackground(Ui.neon(14)); input.setPadding(dp(10), dp(8), dp(10), dp(8));
         input.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         send = mini("Send", v -> onSend());
         row.addView(input); row.addView(send);
@@ -186,7 +190,7 @@ public class BubbleService extends Service {
     }
 
     private void ask(String prompt) {
-        if (!store.hasApiKey()) { note("No API key set — open the Aria app → ⚙ → Assistant."); return; }
+        if (!store.canThink()) { note("No brain yet — open Aria → ⚙ → Assistant: add a key or download the offline brain."); return; }
         if (busy) return;
         busy = true; send.setEnabled(false);
         bubble(true, prompt);
@@ -210,9 +214,9 @@ public class BubbleService extends Service {
     private TextView bubble(boolean user, String text) {
         TextView t = new TextView(this);
         t.setText(text);
-        t.setTextColor(user ? 0xFFFFFFFF : 0xFFE6EDF3);
+        t.setTextColor(user ? 0xFFFFFFFF : Ui.TEXT);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        t.setBackgroundColor(user ? 0xFF2D6FD6 : 0xFF161B22);
+        t.setBackground(Ui.bubble(user));
         t.setPadding(dp(10), dp(7), dp(10), dp(7));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.gravity = user ? Gravity.END : Gravity.START; lp.topMargin = dp(5);
@@ -224,13 +228,13 @@ public class BubbleService extends Service {
     }
     private void toolLine(String s) {
         TextView t = new TextView(this);
-        t.setText("⚙ " + s); t.setTextColor(0xFF8B98A9); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        t.setText("◇ " + s); t.setTextColor(Ui.CYAN); t.setTypeface(Ui.mono()); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         if (log != null) log.addView(t);
         down();
     }
     private void note(String s) {
         TextView t = new TextView(this);
-        t.setText(s); t.setTextColor(0xFF6B7684); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setText(s); t.setTextColor(Ui.DIM); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setPadding(0, dp(4), 0, dp(4));
         if (log != null) log.addView(t);
         down();
@@ -238,12 +242,12 @@ public class BubbleService extends Service {
     private void approvalRow(String tool, String inputJson, final java.util.function.Consumer<Boolean> decide) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundColor(0xFF2A2113); card.setPadding(dp(10), dp(8), dp(10), dp(8));
+        card.setBackground(Ui.amber()); card.setPadding(dp(10), dp(8), dp(10), dp(8));
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2); clp.topMargin = dp(6); card.setLayoutParams(clp);
         TextView h = new TextView(this);
-        h.setText("⚠ Allow " + tool + "?"); h.setTextColor(0xFFF0883E); h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        h.setText("⚠ Allow " + tool + "?"); h.setTextColor(Ui.AMBER); h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         card.addView(h);
-        if (inputJson != null && !inputJson.equals("{}")) { TextView d = new TextView(this); d.setText(inputJson.length() > 200 ? inputJson.substring(0, 200) + "…" : inputJson); d.setTextColor(0xFFE6EDF3); d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); card.addView(d); }
+        if (inputJson != null && !inputJson.equals("{}")) { TextView d = new TextView(this); d.setText(inputJson.length() > 200 ? inputJson.substring(0, 200) + "…" : inputJson); d.setTextColor(Ui.TEXT); d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); card.addView(d); }
         LinearLayout btns = new LinearLayout(this);
         Button allow = mini("Allow", null), deny = mini("Deny", null);
         View.OnClickListener cl = v -> { boolean ok = v == allow; decide.accept(ok); allow.setEnabled(false); deny.setEnabled(false); h.setText((ok ? "✓ Allowed " : "✕ Denied ") + tool); };
@@ -256,8 +260,8 @@ public class BubbleService extends Service {
 
     private Button mini(String t, View.OnClickListener l) {
         Button b = new Button(this); b.setText(t); b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); b.setTextColor(0xFFE6EDF3);
-        b.setBackgroundColor(0xFF1C2230); b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); b.setTextColor(Ui.TEXT);
+        b.setBackground(Ui.chip()); b.setPadding(dp(10), dp(4), dp(10), dp(4));
         if (l != null) b.setOnClickListener(l);
         return b;
     }

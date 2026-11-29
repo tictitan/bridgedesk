@@ -9,8 +9,21 @@ import java.security.SecureRandom;
 /** Persistent connection settings and this device's identity. */
 public class Store {
     private final SharedPreferences sp;
+    private final Context app;
 
-    public Store(Context c) { sp = c.getSharedPreferences("bridgedesk", Context.MODE_PRIVATE); }
+    public Store(Context c) { app = c.getApplicationContext(); sp = c.getSharedPreferences("bridgedesk", Context.MODE_PRIVATE); }
+
+    // ---- brain: Claude (API key) and/or the offline on-device model ----
+    /** "auto" (Claude when online + key, else offline), "claude", or "offline". */
+    public String brain() { return sp.getString("brain", "auto"); }
+    public void setBrain(String b) { sp.edit().putString("brain", b).apply(); }
+    public String offlineModel() { return sp.getString("offlineModel", ""); }
+    public void setOfflineModel(String id) { sp.edit().putString("offlineModel", id).apply(); }
+    /** Can Aria think on this phone at all — an API key, or a downloaded offline model? */
+    public boolean canThink() {
+        if ("offline".equals(brain())) return LocalLlm.ready(app, this);
+        return hasApiKey() || LocalLlm.ready(app, this);
+    }
 
     public String host() { return sp.getString("host", ""); }
     public int port() { return sp.getInt("port", 47810); }

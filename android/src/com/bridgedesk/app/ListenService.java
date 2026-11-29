@@ -142,7 +142,7 @@ public class ListenService extends Service implements RecognitionListener {
         buf.setLength(0);
         lastFlush = System.currentTimeMillis();
         if (chunk.length() < 40) return; // too little to mean anything
-        if (!store.hasApiKey()) { update("Add your Anthropic key in Aria → ⚙ → Assistant to get notes"); return; }
+        if (!store.canThink()) { update("Set up a brain in Aria → ⚙ → Assistant (key or offline model) to get notes"); return; }
         analyst.reset();
         analyst.ask(getApplicationContext(), store, PROMPT + chunk, new Anthropic.Listener() {
             public void onDelta(String t) {}

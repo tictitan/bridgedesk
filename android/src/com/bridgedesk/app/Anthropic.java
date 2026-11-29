@@ -58,7 +58,15 @@ public class Anthropic {
 
     private final JSONArray messages = new JSONArray(); // conversation so far
 
-    public synchronized void reset() { while (messages.length() > 0) messages.remove(0); }
+    private final JSONArray local = new JSONArray();    // offline-model conversation (OpenAI format)
+
+    public synchronized void reset() {
+        while (messages.length() > 0) messages.remove(0);
+        while (local.length() > 0) local.remove(0);
+    }
+
+    /** True when the last/next turn runs on the offline on-device model. */
+    public static boolean offlineNow(Context ctx, Store st) { return LocalLlm.shouldUse(ctx, st); }
 
     // Optional allow-list of tool names (e.g. background listening may only remember/notify).
     private java.util.Set<String> only;
@@ -79,8 +87,9 @@ public class Anthropic {
     public void ask(final Context ctx, final Store st, final String prompt, final Listener cb, final Gate gate) {
         new Thread(() -> {
             try {
+                if (LocalLlm.shouldUse(ctx, st)) { askLocal(ctx, st, prompt, cb, gate); return; }
                 String key = st.apiKey();
-                if (key.isEmpty()) { cb.onError("No API key set — add your Anthropic key in Settings."); return; }
+                if (key.isEmpty()) { cb.onError("No brain yet — add an Anthropic key or download the offline model in ⚙ → Assistant."); return; }
                 synchronized (this) { messages.put(new JSONObject().put("role", "user").put("content", prompt)); }
 
                 String finalText = "";
@@ -92,7 +101,16 @@ public class Anthropic {
                             .put("messages", messages)
                             .put("tools", tools());
                     JSONObject resp = post(key, body);
-                    if (resp.has("__error")) { cb.onError(resp.optString("__error")); return; }
+                    if (resp.has("__error")) {
+                        String err = resp.optString("__error");
+                        // Auto: no internet / Claude unreachable on the first round → answer offline instead.
+                        if (round == 0 && err.startsWith("network:") && "auto".equals(st.brain()) && LocalLlm.ready(ctx, st)) {
+                            synchronized (this) { messages.remove(messages.length() - 1); }
+                            askLocal(ctx, st, prompt, cb, gate);
+                            return;
+                        }
+                        cb.onError(err); return;
+                    }
 
                     JSONArray content = resp.optJSONArray("content");
                     String stop = resp.optString("stop_reason", "");
@@ -148,6 +166,69 @@ public class Anthropic {
                 cb.onError(e.getMessage() == null ? e.toString() : e.getMessage());
             }
         }, "anthropic").start();
+    }
+
+    // ---------------- offline: the on-device model (llama.cpp) ----------------
+    private static final int LOCAL_HISTORY_CHARS = 14000; // ~4k tokens, leaves room in the 8k context
+    private static final int LOCAL_TOOL_OUT = 3000;
+
+    private void askLocal(Context ctx, Store st, String prompt, Listener cb, Gate gate) throws Exception {
+        LocalLlm.ensure(ctx, st, () -> cb.onTool("loading offline brain"));
+        synchronized (this) { local.put(new JSONObject().put("role", "user").put("content", prompt)); }
+        JSONArray oaTools = LocalLlm.openAiTools(tools(), only);
+        String sys = systemPrompt(st) + "\n\nYou are running OFFLINE on the phone's own model: no web search. "
+                + "Use a tool only when it clearly helps; otherwise just answer briefly.";
+        String finalText = "";
+        for (int round = 0; round < MAX_ROUNDS; round++) {
+            JSONArray msgs = new JSONArray().put(new JSONObject().put("role", "system").put("content", sys));
+            synchronized (this) { trimLocal(); for (int i = 0; i < local.length(); i++) msgs.put(local.get(i)); }
+            JSONObject body = new JSONObject()
+                    .put("messages", msgs)
+                    .put("temperature", 0.3)
+                    .put("max_tokens", 1024)
+                    .put("chat_template_kwargs", new JSONObject().put("enable_thinking", false));
+            if (oaTools.length() > 0) body.put("tools", oaTools);
+            JSONObject resp = LocalLlm.chat(body);
+            JSONObject msg = resp.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+            String text = msg.optString("content", "");
+            if ("null".equals(text)) text = "";
+            text = text.replaceAll("(?s)<think>.*?</think>", "").trim();
+            if (!text.isEmpty()) { finalText = text; cb.onDelta(text); }
+            JSONArray calls = msg.optJSONArray("tool_calls");
+            JSONObject keep = new JSONObject().put("role", "assistant").put("content", text);
+            if (calls != null && calls.length() > 0) keep.put("tool_calls", calls);
+            synchronized (this) { local.put(keep); }
+            if (calls == null || calls.length() == 0) { cb.onDone(finalText); return; }
+            for (int i = 0; i < calls.length(); i++) {
+                JSONObject call = calls.getJSONObject(i);
+                JSONObject fn = call.optJSONObject("function");
+                String name = fn == null ? "" : fn.optString("name");
+                JSONObject input;
+                try { input = new JSONObject(fn == null ? "{}" : fn.optString("arguments", "{}")); } catch (Exception e) { input = new JSONObject(); }
+                cb.onTool(name);
+                String out;
+                if (!LocalLlm.TOOLS.contains(name) || (only != null && !only.contains(name))) out = "That tool isn't available here.";
+                else if (StandaloneTools.isChange(name) && !gate.allow(name, input.toString())) out = "Denied by the user.";
+                else out = StandaloneTools.execute(ctx, st, name, input);
+                cb.onToolResult(snippet(out));
+                if (out != null && out.length() > LOCAL_TOOL_OUT) out = out.substring(0, LOCAL_TOOL_OUT) + "…(truncated)";
+                synchronized (this) {
+                    local.put(new JSONObject().put("role", "tool").put("tool_call_id", call.optString("id")).put("content", out == null ? "" : out));
+                }
+            }
+        }
+        cb.onDone(finalText.isEmpty() ? "(stopped after several steps)" : finalText);
+    }
+
+    /** Drop the oldest turns so the offline model's small context isn't overrun. */
+    private void trimLocal() {
+        // Remove whole earlier exchanges (user → … up to the next user); the current one is always kept.
+        while (local.toString().length() > LOCAL_HISTORY_CHARS) {
+            int next = -1;
+            for (int i = 1; i < local.length(); i++) if ("user".equals(local.optJSONObject(i).optString("role"))) { next = i; break; }
+            if (next <= 0) break;
+            for (int i = 0; i < next; i++) local.remove(0);
+        }
     }
 
     private JSONObject post(String key, JSONObject body) {

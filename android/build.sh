@@ -64,13 +64,23 @@ cp base.apk unaligned.apk
 # which ships no `zip`. zipalign runs next, so stored-vs-deflated here doesn't matter.
 ASSETS=""
 if [ -d "$HERE/assets" ] && [ -n "$(ls -A "$HERE/assets" 2>/dev/null)" ]; then ASSETS="$HERE/assets"; fi
+# Offline engine: jniLibs/<abi>/*.so (built by native/build-llama.sh) -> lib/<abi>/ in the APK.
+NATIVE=""
+if ls "$HERE"/jniLibs/*/*.so >/dev/null 2>&1; then
+  mkdir -p "$OUT/native/lib"; cp -r "$HERE"/jniLibs/* "$OUT/native/lib/"; NATIVE="$OUT/native"
+  echo "  + offline engine: $(cd "$HERE/jniLibs" && ls */*.so | tr '
+' ' ')"
+else
+  echo "  (no jniLibs — building without the offline engine; run native/build-llama.sh to include it)"
+fi
 if command -v zip >/dev/null 2>&1; then
   ( cd "$OUT/apk" && zip -q -j unaligned.apk classes.dex )
   [ -n "$ASSETS" ] && ( cd "$HERE" && zip -q -r "$OUT/apk/unaligned.apk" assets )
+  if [ -n "$NATIVE" ]; then ( cd "$NATIVE" && zip -q -r "$OUT/apk/unaligned.apk" lib ); fi
 else
   PY="$(command -v python || command -v python3)"
   [ -n "$PY" ] || { echo "Need either 'zip' or Python to package the apk"; exit 1; }
-  APK="$OUT/apk/unaligned.apk" DEX="$OUT/apk/classes.dex" ASSETS_DIR="$ASSETS" "$PY" - <<'PY'
+  APK="$OUT/apk/unaligned.apk" DEX="$OUT/apk/classes.dex" ASSETS_DIR="$ASSETS" NATIVE_DIR="$NATIVE" "$PY" - <<'PY'
 import os, zipfile
 apk = os.environ["APK"]; dex = os.environ["DEX"]; assets = os.environ.get("ASSETS_DIR","")
 with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as z:
@@ -81,6 +91,12 @@ with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as z:
             for f in files:
                 full = os.path.join(root, f)
                 z.write(full, os.path.relpath(full, base).replace(os.sep, "/"))
+    native = os.environ.get("NATIVE_DIR","")
+    if native:
+        for root, _, files in os.walk(os.path.join(native, "lib")):
+            for f in files:
+                full = os.path.join(root, f)
+                z.write(full, os.path.relpath(full, native).replace(os.sep, "/"))
 print("injected classes.dex" + (" + assets" if assets else ""))
 PY
 fi

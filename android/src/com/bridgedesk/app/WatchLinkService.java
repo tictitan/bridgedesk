@@ -142,8 +142,8 @@ public class WatchLinkService extends Service {
         final String id = UUID.randomUUID().toString();
         final Job job = new Job();
         jobs.put(id, job);
-        if (!store.hasApiKey()) {
-            job.emit(new JSONObject().put("type", "error").put("message", "Set your Anthropic key in the phone's Aria app first."));
+        if (!store.canThink()) {
+            job.emit(new JSONObject().put("type", "error").put("message", "Set up a brain in the phone's Aria app first (Anthropic key or offline model)."));
             job.done = true;
             return new JSONObject().put("job", id);
         }

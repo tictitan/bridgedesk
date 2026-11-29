@@ -119,6 +119,37 @@ hand a draft or question over. Taps, typing and sharing ask Allow/Deny (unless A
 Aria refuses password fields and stops at logins, payments, 2FA and security prompts. Use it from
 the **bubble** so the approval card shows on top of the app being controlled.
 
+### Offline brain — no API key, no internet
+
+Aria can also think with an open model that runs **entirely on the phone**: ⚙ → Assistant →
+**Offline brain** → *Download* one of:
+
+| Option | Model | Size | Notes |
+|---|---|---|---|
+| Fast | Qwen2.5 1.5B Instruct (Q4_K_M) | 1.1 GB | quickest, basic tasks |
+| Balanced | Qwen2.5 3B Instruct (Q4_K_M) | 2.1 GB | better at tools, ~4 GB free RAM |
+| Smart | Qwen3 4B (Q4_K_M) | 2.5 GB | smartest offline, flagship phones |
+
+Downloads run in a foreground service (pause/resume) and are checked against a pinned size +
+SHA-256 before use. **Brain** picks how Aria thinks: *Auto* (Claude when you have a key and
+internet, offline otherwise — also if Claude can't be reached), *Claude only*, or *Offline only*.
+Offline is much weaker than Claude: short answers and simple tool use (alarms, calendar, notes,
+SMS, basic app control), no web search, more battery.
+
+How it works: `native/build-llama.sh` cross-compiles llama.cpp's `llama-server` (pinned tag) for
+arm64 with the NDK into `jniLibs/arm64-v8a/libllama_server.so`; `build.sh` packages it and the
+manifest sets `extractNativeLibs` so Android lets the app execute it. `LocalLlm.java` starts it on
+`127.0.0.1` with a random per-launch API key (other apps can't use it), waits for `/health`, talks
+OpenAI-style chat + tool calls, and stops it after 5 idle minutes. CI builds the engine (cached);
+a local build without the NDK simply ships without offline mode.
+
+### Look
+
+Deep-space gradient, frosted-glass cards with hairline neon edges, a cyan → violet accent, the
+ARIA wordmark with a live pulse, pill tabs, a Home hero with a greeting and which brain is active,
+animated chat bubbles and mono tool chips (`Ui.java` holds the whole palette and shapes). New
+gradient spark icon (the white spark doubles as the tile / notification glyph).
+
 ### Live listening shortcuts
 
 Start/stop listening mode in one tap: long-press the Aria icon → **Live listening** (also
