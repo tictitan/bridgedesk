@@ -143,6 +143,31 @@ manifest sets `extractNativeLibs` so Android lets the app execute it. `LocalLlm.
 OpenAI-style chat + tool calls, and stops it after 5 idle minutes. CI builds the engine (cached);
 a local build without the NDK simply ships without offline mode.
 
+### Claude through your PC (no API key)
+
+With a PC paired, **Auto** sends each chat to the Claude CLI on that PC (`claude -p`, using the
+Claude login you already have there), so no Anthropic API key is needed on the phone. With the
+Cloudflare relay this works from anywhere. If the PC can't be reached, Auto answers on the phone
+instead, with Gemini or the offline brain.
+
+### About you
+
+⚙ → Assistant → **About you**: write who you are, the people in your life, your routines and how you
+like answers. Every brain reads it before each chat, together with what Aria has remembered.
+
+### Work profile
+
+⚙ → Assistant → **Work profile** is off by default. When it is on, Aria can:
+- see work-profile notifications (marked `work`) and reply to them;
+- open work apps (`open_app` with `work=true`, or "open work Outlook") and list them (`work_apps`);
+- read and tap work apps' screens through the accessibility service.
+
+It cannot read work files or app data, because Android keeps those sealed from the personal
+profile. The work profile's admin can block any of these. By default, work content is only shown to
+the **offline brain** on the phone ("Keep work content on the phone"), because company policy often
+forbids sending work data to outside AI. Turn that off only if your company allows it. Phone
+notifications mirrored to a paired PC (for example Okta approvals) are not affected by this switch.
+
 ### Gemini brain
 
 Paste a Gemini API key (aistudio.google.com, free tier available) in ⚙ → Assistant → **Gemini**

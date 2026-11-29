@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,15 +78,29 @@ func (relayAddr) String() string  { return "cf-relay:0" }
 
 // wsConn adapts a WebSocket carrying binary frames to a byte stream. Small writes are coalesced for
 // a couple of milliseconds so a burst of TLS records becomes one frame (fewer relay messages).
+//
+// Read deadlines are handled here, not passed to gorilla: a gorilla read error is permanent, but
+// net.Conn users rely on a deadline timeout being recoverable. net/http in particular interrupts
+// its background read with a deadline in the past whenever a handler hijacks the connection (every
+// WebSocket upgrade), and the stream must survive that.
 type wsConn struct {
 	ws *websocket.Conn
-	r  io.Reader
+
+	in   chan []byte   // whole binary messages from the pump
+	done chan struct{} // closed by Close
+	rerr error         // why the pump stopped; read after in is closed
+	pend []byte        // rest of the message being read
+
+	dmu  sync.Mutex
+	rdl  time.Time
+	rdlC chan struct{} // closed (and replaced) when the read deadline changes
 
 	wmu    sync.Mutex
 	wbuf   []byte
 	timer  *time.Timer
 	werr   error
 	closed bool
+	cOnce  sync.Once
 }
 
 const (
@@ -95,33 +110,86 @@ const (
 
 func newWSConn(ws *websocket.Conn) *wsConn {
 	ws.SetReadLimit(8 << 20)
-	return &wsConn{ws: ws}
+	c := &wsConn{ws: ws, in: make(chan []byte, 8), done: make(chan struct{}), rdlC: make(chan struct{})}
+	go c.pump()
+	return c
+}
+
+func (c *wsConn) pump() {
+	defer close(c.in)
+	for {
+		mt, r, err := c.ws.NextReader()
+		if err != nil {
+			if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived) {
+				err = io.EOF
+			}
+			c.rerr = err
+			return
+		}
+		if mt != websocket.BinaryMessage {
+			continue
+		}
+		b, err := io.ReadAll(r)
+		if err != nil {
+			c.rerr = err
+			return
+		}
+		if len(b) == 0 {
+			continue
+		}
+		select {
+		case c.in <- b:
+		case <-c.done:
+			c.rerr = net.ErrClosed
+			return
+		}
+	}
 }
 
 func (c *wsConn) Read(p []byte) (int, error) {
 	for {
-		if c.r == nil {
-			mt, r, err := c.ws.NextReader()
-			if err != nil {
-				if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived) {
+		if len(c.pend) > 0 {
+			n := copy(p, c.pend)
+			c.pend = c.pend[n:]
+			return n, nil
+		}
+		c.dmu.Lock()
+		dl, changed := c.rdl, c.rdlC
+		c.dmu.Unlock()
+		var expire <-chan time.Time
+		var t *time.Timer
+		if !dl.IsZero() {
+			d := time.Until(dl)
+			if d <= 0 {
+				return 0, os.ErrDeadlineExceeded
+			}
+			t = time.NewTimer(d)
+			expire = t.C
+		}
+		select {
+		case b, ok := <-c.in:
+			if t != nil {
+				t.Stop()
+			}
+			if !ok {
+				if c.rerr == nil {
 					return 0, io.EOF
 				}
-				return 0, err
+				return 0, c.rerr
 			}
-			if mt != websocket.BinaryMessage {
-				continue
+			c.pend = b
+		case <-expire:
+			return 0, os.ErrDeadlineExceeded
+		case <-changed:
+			if t != nil {
+				t.Stop()
 			}
-			c.r = r
+		case <-c.done:
+			if t != nil {
+				t.Stop()
+			}
+			return 0, net.ErrClosed
 		}
-		n, err := c.r.Read(p)
-		if err == io.EOF {
-			c.r = nil
-			if n > 0 {
-				return n, nil
-			}
-			continue
-		}
-		return n, err
 	}
 }
 
@@ -176,13 +244,21 @@ func (c *wsConn) Close() error {
 		c.ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 	}
 	c.wmu.Unlock()
+	c.cOnce.Do(func() { close(c.done) })
 	return c.ws.Close()
 }
 
-func (c *wsConn) LocalAddr() net.Addr                { return relayAddr{} }
-func (c *wsConn) RemoteAddr() net.Addr               { return relayAddr{} }
-func (c *wsConn) SetDeadline(t time.Time) error      { c.ws.SetReadDeadline(t); return nil }
-func (c *wsConn) SetReadDeadline(t time.Time) error  { return c.ws.SetReadDeadline(t) }
+func (c *wsConn) LocalAddr() net.Addr  { return relayAddr{} }
+func (c *wsConn) RemoteAddr() net.Addr { return relayAddr{} }
+func (c *wsConn) SetDeadline(t time.Time) error { return c.SetReadDeadline(t) }
+func (c *wsConn) SetReadDeadline(t time.Time) error {
+	c.dmu.Lock()
+	c.rdl = t
+	close(c.rdlC)
+	c.rdlC = make(chan struct{})
+	c.dmu.Unlock()
+	return nil
+}
 func (c *wsConn) SetWriteDeadline(t time.Time) error { return nil } // writes carry their own deadline
 
 // ---------- listener fed by the relay ----------

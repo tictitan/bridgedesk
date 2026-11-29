@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Ui.BG2);
         setContentView(rootView);
         requestRuntimePerms();
+        applyBuiltInPairing();
         if (handlePairLink(getIntent())) return;         // scanned QR → connect straight away
         showDashboard();   // Aria works on this phone on its own; pairing a PC is optional
         publishShortcuts();
@@ -141,6 +142,31 @@ public class MainActivity extends Activity {
         applyPairUri(u, host, port);
         showDashboard();
         return true;
+    }
+
+    /**
+     * A personal build can carry its PC pairing link in assets/pair.txt (never in git; see
+     * android/README). It's applied once, on first launch, so the phone is connected out of the box.
+     */
+    private void applyBuiltInPairing() {
+        // Applied once per distinct link, and it wins over settings an older install left behind
+        // (or that Android restored from a backup), so a fresh personal build always connects.
+        android.content.SharedPreferences sp = getSharedPreferences("bridgedesk", MODE_PRIVATE);
+        try (java.io.InputStream in = getAssets().open("pair.txt")) {
+            String link = new String(readAll(in), "UTF-8").trim();
+            if (!link.startsWith("bd://") || link.equals(sp.getString("builtInPairLink", ""))) return;
+            Uri u = Uri.parse(link.replaceFirst("bd://", "http://"));
+            if (u.getHost() == null) return;
+            applyPairUri(u, u.getHost(), u.getPort() > 0 ? u.getPort() : 47810);
+            sp.edit().putString("builtInPairLink", link).apply();
+        } catch (Exception ignored) { /* normal builds have no pair.txt */ }
+    }
+
+    private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[4096]; int n;
+        while ((n = in.read(b)) > 0) o.write(b, 0, n);
+        return o.toByteArray();
     }
 
     /** Save a bd:// pairing link: LAN address + key + pinned fingerprint, plus the Cloudflare relay route if present. */
@@ -633,9 +659,13 @@ public class MainActivity extends Activity {
                 if (ariaBubble != null) ariaBubble.setText("Not set up — pair a PC (Connected) or add an Anthropic key for Standalone in ⚙ → Assistant.");
                 ariaBubble = null; setBusy(false); return;
             }
+            lastPcPrompt = text;
             ai.ask(text, allowChanges, null);
         }
     }
+
+    /** The last prompt sent to the PC, so Auto can retry it on the phone if the PC can't be reached. */
+    private String lastPcPrompt;
 
     /** Run a turn on the phone's own Claude, wiring its events to the same chat UI + approval cards. */
     private void runStandalone(String text) {
@@ -908,6 +938,7 @@ public class MainActivity extends Activity {
         }
         public void onDone(final String session, final String text) {
             runOnUiThread(() -> {
+                lastPcPrompt = null;
                 if (ariaBubble != null && "…".equals(ariaBubble.getText().toString())) {
                     ariaBubble.setText(text == null || text.isEmpty() ? "(no reply)" : text);
                 }
@@ -918,6 +949,13 @@ public class MainActivity extends Activity {
         }
         public void onError(final String message) {
             runOnUiThread(() -> {
+                String retry = lastPcPrompt; lastPcPrompt = null;
+                if (retry != null && "auto".equals(store.mode()) && store.canThink() && !message.startsWith("Send failed")) {
+                    addResultLine("PC unreachable, so the phone is answering");
+                    if (ariaBubble == null) ariaBubble = addBubble(false, "…");
+                    runStandalone(retry);
+                    return;
+                }
                 if (ariaBubble != null && "…".equals(ariaBubble.getText().toString())) chatLog.removeView(ariaBubble);
                 ariaBubble = null;
                 TextView t = addBubble(false, "⚠ " + message);
@@ -1226,6 +1264,33 @@ public class MainActivity extends Activity {
         return "PC " + where + "   ·   " + conn;
     }
 
+    // ---------- you: the personal profile, and the work profile ----------
+    private void addPersonal(LinearLayout c) {
+        c.addView(sectionLabel("About you"));
+        c.addView(hint("Tell Aria who you are: your name, your work, the people in your life, your routines, and how you like answers. Every brain reads this before each chat. It stays on this phone, and is only sent along with your chats."));
+        final EditText me = field("e.g. I'm Sam, I'm a nurse on night shifts, my partner is Alex, keep answers short, and remind me to drink water.", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        me.setSingleLine(false); me.setMinLines(3); me.setGravity(Gravity.TOP | Gravity.START);
+        me.setText(store.aboutMe());
+        c.addView(me);
+        c.addView(actionRow("Save about you", store.aboutMe().isEmpty() ? "Not set yet." : "Saved. Aria uses it in every chat.", "Save", v -> {
+            store.setAboutMe(me.getText().toString()); toast("Aria knows you better now"); showAgentPanel();
+        }));
+
+        c.addView(sectionLabel("Work profile"));
+        boolean has = WorkProfile.present(this);
+        c.addView(hint(has
+                ? "This phone has a work profile. When this is on, Aria can see work notifications, open work apps (\"open work Outlook\") and read and tap their screens. It can't read work files or app data, because Android keeps those sealed. Your employer's admin can block any of this. Company policy may forbid sending work data to outside AI, so by default work content goes only to the offline brain on this phone."
+                : "No work profile found on this phone (or it's switched off)."));
+        c.addView(toggleRow("Let Aria use the work profile", store.allowWork(), v -> { store.setAllowWork(v); showAgentPanel(); }));
+        if (store.allowWork()) {
+            c.addView(toggleRow("Keep work content on the phone (offline brain only)", store.workOnDevice(), v -> {
+                if (!v) toast("Work content may now go to Claude/Gemini. Check that your company allows it.");
+                store.setWorkOnDevice(v);
+            }));
+            if (has) c.addView(hint(WorkProfile.listApps(this)));
+        }
+    }
+
     // ---------- offline brain (on-device model, no API key) ----------
     private void addOfflineBrain(LinearLayout c) {
         c.addView(sectionLabel("Brain"));
@@ -1300,7 +1365,7 @@ public class MainActivity extends Activity {
 
         // --- Assistant: Standalone (on-device Claude) vs Connected (PC relay) ---
         c.addView(sectionLabel("Assistant mode"));
-        c.addView(hint("Auto uses your PC's full Aria when paired, else the phone's own Claude. Standalone runs on-device (needs an Anthropic key). Connected always relays to the PC."));
+        c.addView(hint("Auto uses your PC's Claude (the Claude CLI on your PC, with your own Claude login, so no API key is needed) whenever the PC is reachable: on Wi-Fi, or from anywhere through your Cloudflare relay. If the PC can't be reached, the phone's own brain answers instead. Standalone always runs on the phone. Connected always uses the PC."));
         c.addView(segmented(new String[]{"auto", "standalone", "connected"}, new String[]{"Auto", "Standalone", "Connected"},
                 store.mode(), m -> { store.setMode(m); showAgentPanel(); }));
 
@@ -1320,6 +1385,7 @@ public class MainActivity extends Activity {
         c.addView(segmented(new String[]{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"},
                 new String[]{"Sonnet", "Opus", "Haiku"}, store.model(), m -> { store.setModel(m); showAgentPanel(); }));
         addOfflineBrain(c);
+        addPersonal(c);
         // Gmail, so Standalone can search/read/send email on the phone without a PC
         c.addView(hint(store.hasGmail() ? "Gmail connected — Aria can search, read and send your mail on this phone."
                 : "Connect Gmail so Aria can search/read/send your email on this phone (no PC). Uses the Google OAuth client ID above; add the Gmail API scope to it."));

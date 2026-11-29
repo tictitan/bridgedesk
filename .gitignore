@@ -13,3 +13,4 @@ android/jniLibs/
 android/native/llama.cpp/
 relay/node_modules/
 relay/.wrangler/
+android/assets/pair.txt

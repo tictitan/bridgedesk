@@ -143,6 +143,16 @@ public class Store {
         return s;
     }
 
+    // ---- work profile (opt-in) and the personal profile Aria knows you by ----
+    public boolean allowWork() { return sp.getBoolean("allowWork", false); }
+    public void setAllowWork(boolean v) { sp.edit().putBoolean("allowWork", v).apply(); }
+    /** Keep work content on the phone: only the offline brain may see it (default). */
+    public boolean workOnDevice() { return sp.getBoolean("workOnDevice", true); }
+    public void setWorkOnDevice(boolean v) { sp.edit().putBoolean("workOnDevice", v).apply(); }
+    /** Free text the user writes about themselves (name, job, family, routines, how they like answers). */
+    public String aboutMe() { return sp.getString("aboutMe", ""); }
+    public void setAboutMe(String s) { sp.edit().putString("aboutMe", s == null ? "" : s.trim()).apply(); }
+
     public boolean listenConsent() { return sp.getBoolean("listenConsent", false); }
     public void setListenConsent(boolean v) { sp.edit().putBoolean("listenConsent", v).apply(); }
 
