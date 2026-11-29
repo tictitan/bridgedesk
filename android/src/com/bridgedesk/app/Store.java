@@ -63,6 +63,31 @@ public class Store {
     public void setGmailAccess(String tok, long expMs) { sp.edit().putString("gmAccess", tok == null ? "" : tok).putLong("gmAccessExp", expMs).apply(); }
     public void clearGmail() { sp.edit().remove("gmRefresh").remove("gmAccess").remove("gmAccessExp").apply(); }
 
+    // ---- Aria's memory: facts, promises, things to remember (on this phone) ----
+    public org.json.JSONArray memories() {
+        try { return new org.json.JSONArray(sp.getString("memory", "[]")); } catch (Exception e) { return new org.json.JSONArray(); }
+    }
+    public void addMemory(String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        try {
+            org.json.JSONArray a = memories();
+            a.put(new org.json.JSONObject().put("t", System.currentTimeMillis()).put("text", text.trim()));
+            while (a.length() > 200) a.remove(0);
+            sp.edit().putString("memory", a.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+    /** The most recent `max` memories as bullet lines, oldest first — for the agent's system prompt. */
+    public String memoriesText(int max) {
+        org.json.JSONArray a = memories();
+        StringBuilder sb = new StringBuilder();
+        for (int i = Math.max(0, a.length() - max); i < a.length(); i++) {
+            org.json.JSONObject e = a.optJSONObject(i);
+            if (e != null) sb.append("- ").append(e.optString("text")).append("\n");
+        }
+        return sb.toString();
+    }
+    public void clearMemory() { sp.edit().remove("memory").apply(); }
+
     // ---- Standalone on-device assistant (direct Anthropic API) ----
     /** Store the Anthropic API key encrypted via the Android Keystore (ciphertext only). */
     public void setApiKey(String plain) {
